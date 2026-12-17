@@ -20,6 +20,7 @@ class ClienteCriar(BaseModel):
     nome: str = Field(min_length=2, max_length=180)
     codigo_origem: str | None = Field(default=None, max_length=80)
     telefone: str | None = Field(default=None, max_length=20)
+    telefone2: str | None = Field(default=None, max_length=20)
     email: str | None = Field(default=None, max_length=180)
     cpf_cnpj: str | None = Field(default=None, max_length=20)
     cidade: str | None = Field(default=None, max_length=120)
@@ -60,6 +61,7 @@ class ImportacaoCliente(BaseModel):
     nome: str = Field(min_length=2, max_length=180)
     codigo_origem: str | None = Field(default=None, max_length=80)
     telefone: str | None = Field(default=None, max_length=20)
+    telefone2: str | None = Field(default=None, max_length=20)
     email: str | None = Field(default=None, max_length=180)
     cpf_cnpj: str | None = Field(default=None, max_length=20)
     cidade: str | None = Field(default=None, max_length=120)
@@ -127,6 +129,7 @@ class WhatsAppProcessarRequest(BaseModel):
 class WhatsAppOptInRequest(BaseModel):
     # Opcional: atualiza o telefone ao registrar o consentimento.
     telefone: str | None = Field(default=None, max_length=20)
+    telefone2: str | None = Field(default=None, max_length=20)
 
 
 class WhatsAppOptOutRequest(BaseModel):

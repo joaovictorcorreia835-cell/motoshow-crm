@@ -121,7 +121,7 @@ def clientes_inativos(dias: int = 90, unidade_id: int | None = None, db: Session
     consulta = select(Cliente, ultima.c.ultima).outerjoin(ultima, Cliente.id == ultima.c.cliente_id)
     if unidade_id is not None: consulta = consulta.where(Cliente.unidade_id == unidade_id)
     limite = datetime.utcnow() - timedelta(days=dias)
-    return [{'cliente_id': c.id, 'nome': c.nome, 'telefone': c.telefone, 'ultima_passagem': data.isoformat() if data else None,
+    return [{'cliente_id': c.id, 'nome': c.nome, 'telefone': c.telefone, 'telefone2': c.telefone2, 'ultima_passagem': data.isoformat() if data else None,
              'situacao': 'SEM_HISTORICO' if data is None else 'INATIVO'} for c, data in db.execute(consulta).all() if data is None or data < limite]
 
 @router.get('/segmentacoes/resumo')
@@ -308,7 +308,8 @@ def whatsapp_lembretes_preview(payload: WhatsAppPreviewRequest, db: Session = De
     _validar_janela(payload.dias_min, payload.dias_max)
     itens = whatsapp_service.listar_elegiveis(
         db, dias_min=payload.dias_min, dias_max=payload.dias_max,
-        limite=payload.limite, cliente_ids=payload.cliente_ids)
+        limite=payload.limite, cliente_ids=payload.cliente_ids,
+        apenas_preview=True)
     gravados = ignorados = 0
     if payload.gravar_rascunho and itens:
         criadas, ignorados = whatsapp_service.criar_fila(
@@ -379,13 +380,18 @@ def cliente_whatsapp_optin(cliente_id: int, payload: WhatsAppOptInRequest | None
         if not whatsapp_service.normalizar_telefone_br(payload.telefone):
             raise HTTPException(422, "Telefone BR inválido")
         cliente.telefone = payload.telefone
+    if payload and payload.telefone2:
+        if not whatsapp_service.normalizar_telefone_br(payload.telefone2):
+            raise HTTPException(422, "Segundo contato (telefone2) BR inválido")
+        cliente.telefone2 = payload.telefone2
     cliente.whatsapp_opt_in = True
     cliente.whatsapp_opt_out_em = None
     db.add(LogAuditoria(acao="WHATSAPP_OPTIN", entidade="cliente", entidade_id=str(cliente.id)))
     db.commit(); db.refresh(cliente)
     return {"cliente_id": cliente.id, "whatsapp_opt_in": cliente.whatsapp_opt_in,
             "whatsapp_opt_out_em": None,
-            "telefone_normalizado": whatsapp_service.normalizar_telefone_br(cliente.telefone)}
+            "telefone_normalizado": whatsapp_service.normalizar_telefone_br(cliente.telefone),
+            "telefone2_normalizado": whatsapp_service.normalizar_telefone_br(cliente.telefone2)}
 
 
 @router.post("/clientes/{cliente_id}/whatsapp-optout")

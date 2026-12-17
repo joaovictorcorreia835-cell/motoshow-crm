@@ -21,7 +21,7 @@ def frontend():
 
 
 COLUNAS_NOVAS = {
-    "clientes": {"email": "VARCHAR(180)", "cpf_cnpj": "VARCHAR(20)", "cidade": "VARCHAR(120)",
+    "clientes": {"telefone2": "VARCHAR(20)", "email": "VARCHAR(180)", "cpf_cnpj": "VARCHAR(20)", "cidade": "VARCHAR(120)",
                  "whatsapp_opt_in": "BOOLEAN DEFAULT FALSE", "whatsapp_opt_out_em": "TIMESTAMP"},
     "motocicletas": {"ano": "VARCHAR(10)", "data_compra": "DATE", "km": "INTEGER"},
     "passagens": {"data_passagem": "TIMESTAMP", "km": "INTEGER", "tipo_servico": "VARCHAR(80)",

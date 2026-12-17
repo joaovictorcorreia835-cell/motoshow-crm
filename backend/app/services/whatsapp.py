@@ -69,6 +69,22 @@ def normalizar_telefone_br(telefone: str | None) -> str | None:
     return "55" + nacional
 
 
+def escolher_telefone(cliente: Cliente) -> tuple[str | None, str | None, str | None]:
+    """(destino, origem, alternativo) normalizados.
+
+    Destino = telefone principal válido; se inválido/ausente, usa o segundo
+    contato (telefone2) como alternativa para chamamento. Alternativo é o
+    outro número válido distinto do destino, quando existir.
+    """
+    principal = normalizar_telefone_br(cliente.telefone)
+    segundo = normalizar_telefone_br(getattr(cliente, "telefone2", None))
+    if principal:
+        return principal, "principal", (segundo if segundo != principal else None)
+    if segundo:
+        return segundo, "telefone2", None
+    return None, None, None
+
+
 # ---------------------------------------------------------------- template
 def proxima_revisao(tipo_servico: str | None) -> str:
     """'1REV'->'2REV', '2ª revisão'->'3REV' etc.; sem número, genérico."""
@@ -121,20 +137,26 @@ def listar_elegiveis(
     limite: int = 100,
     cliente_ids: list[int] | None = None,
     agora: datetime | None = None,
+    apenas_preview: bool = False,
 ) -> list[dict]:
     """Clientes elegíveis ao lembrete, com preview da mensagem.
 
     Regra: última passagem por cliente/moto há >= dias_min e < dias_max dias
-    (padrão 150..400), telefone BR válido, whatsapp_opt_in=True e sem opt-out.
+    (padrão 150..400), telefone BR válido (principal ou, se inválido/ausente,
+    o segundo contato telefone2), whatsapp_opt_in=True e sem opt-out.
     Ordena do mais atrasado para o menos atrasado.
+
+    apenas_preview=True (só para a tela de preview, nada é enviado nem
+    enfileirado a partir daqui sem opt-in): também mostra quem ainda não tem
+    opt-in mas tem telefone2 válido, marcado com opt_in=False e
+    pode_enviar=False, para o chamamento futuro considerar o 2º contato.
+    criar_fila/enviar continuam exigindo opt-in.
     """
     agora = agora or datetime.utcnow()
     limite = max(1, min(int(limite or 100), 500))
-    consulta = select(Cliente).where(
-        Cliente.whatsapp_opt_in.is_(True),
-        Cliente.whatsapp_opt_out_em.is_(None),
-        Cliente.telefone.is_not(None),
-    )
+    consulta = select(Cliente).where(Cliente.whatsapp_opt_out_em.is_(None))
+    if not apenas_preview:
+        consulta = consulta.where(Cliente.whatsapp_opt_in.is_(True))
     if cliente_ids:
         consulta = consulta.where(Cliente.id.in_(cliente_ids))
     clientes = {c.id: c for c in db.scalars(consulta).all()}
@@ -165,9 +187,13 @@ def listar_elegiveis(
     itens: list[dict] = []
     for (cliente_id, moto_id), passagem in ultimas.items():
         cliente = clientes[cliente_id]
-        telefone = normalizar_telefone_br(cliente.telefone)
+        telefone, telefone_origem, telefone_alternativo = escolher_telefone(cliente)
         if not telefone:
             continue
+        if not cliente.whatsapp_opt_in:
+            # Sem opt-in só aparece no preview e apenas via segundo contato.
+            if not apenas_preview or telefone_origem != "telefone2":
+                continue
         data_ultima = passagem.data_passagem or passagem.criado_em
         dias = (agora - data_ultima).days
         if not (dias_min <= dias < dias_max):
@@ -178,6 +204,12 @@ def listar_elegiveis(
             "cliente_id": cliente.id,
             "nome": cliente.nome,
             "telefone_destino": telefone,
+            "telefone_origem": telefone_origem,
+            "telefone_alternativo": telefone_alternativo,
+            "telefone_principal": cliente.telefone,
+            "telefone2": getattr(cliente, "telefone2", None),
+            "opt_in": bool(cliente.whatsapp_opt_in),
+            "pode_enviar": bool(cliente.whatsapp_opt_in),
             "motocicleta_id": moto.id if moto else None,
             "modelo": variaveis["modelo"],
             "ultima_passagem": data_ultima.isoformat(),
@@ -218,6 +250,10 @@ def criar_fila(
     criadas: list[MensagemWhatsApp] = []
     ignoradas = 0
     for item in elegiveis:
+        if item.get("opt_in") is False:
+            # Preview sem opt-in (via telefone2) nunca vira fila/envio.
+            ignoradas += 1
+            continue
         if (item["cliente_id"], template) in pendentes:
             ignoradas += 1
             continue
@@ -335,7 +371,7 @@ def enviar(db: Session, mensagem: MensagemWhatsApp, cfg: Settings | None = None)
         mensagem.erro = "Cliente sem opt-in ou com opt-out registrado"
         db.flush()
         return mensagem
-    telefone = normalizar_telefone_br(mensagem.telefone_destino) or normalizar_telefone_br(cliente.telefone)
+    telefone = normalizar_telefone_br(mensagem.telefone_destino) or escolher_telefone(cliente)[0]
     if not telefone:
         mensagem.status = "FALHA"
         mensagem.erro = "Telefone de destino inválido"

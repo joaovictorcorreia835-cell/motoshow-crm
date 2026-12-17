@@ -116,7 +116,11 @@ function nomeCliente(item: any) {
 }
 
 function telefoneCliente(item: any) {
-  return texto(campo(item, ['telefone', 'whatsapp', 'celular', 'contato']));
+  return texto(campo(item, ['telefone_destino', 'telefone', 'whatsapp', 'celular', 'contato']));
+}
+
+function telefone2Cliente(item: any) {
+  return texto(campo(item, ['telefone2', 'telefone_alternativo', 'segundo_contato']));
 }
 
 function modeloMoto(item: any) {
@@ -548,7 +552,7 @@ function PaginaCampanhas() {
                       }
                     />
                   </th>
-                  <th>Cliente</th><th>Telefone</th><th>Modelo</th><th>Última revisão</th><th>Dias</th><th>Preview</th>
+                  <th>Cliente</th><th>Telefone</th><th>Segundo contato</th><th>Modelo</th><th>Última revisão</th><th>Dias</th><th>Preview</th>
                 </tr>
               </thead>
               <tbody>
@@ -571,6 +575,7 @@ function PaginaCampanhas() {
                       </td>
                       <td>{nomeCliente(item)}</td>
                       <td>{telefoneCliente(item)}</td>
+                      <td>{telefone2Cliente(item)}</td>
                       <td>{modeloMoto(item)}</td>
                       <td>{dataCurta(ultimaRevisao(item))}</td>
                       <td>{dias === undefined ? '—' : dias}</td>
@@ -673,7 +678,7 @@ function App() {
   const [erro, setErro] = useState('');
   const [sucesso, setSucesso] = useState('');
   const [carregando, setCarregando] = useState(false);
-  const [formCliente, setFormCliente] = useState({ nome: '', telefone: '', codigo_origem: '' });
+  const [formCliente, setFormCliente] = useState({ nome: '', telefone: '', telefone2: '', codigo_origem: '' });
   const [formMoto, setFormMoto] = useState({ cliente_id: '', modelo: '', placa: '', chassi: '' });
   const [formPassagem, setFormPassagem] = useState({ cliente_id: '', faturamento: '' });
   const [formAgenda, setFormAgenda] = useState({ cliente_id: '', data_hora: '', tipo_servico: '' });
@@ -781,10 +786,11 @@ function App() {
 
         {pagina === 'Clientes' && (
           <div className="panel">
-            <form className="form" onSubmit={(e) => { e.preventDefault(); executar(() => enviar('/clientes', { nome: formCliente.nome, telefone: formCliente.telefone || null, codigo_origem: formCliente.codigo_origem || null }), 'Cliente cadastrado com sucesso.', () => setFormCliente({ nome: '', telefone: '', codigo_origem: '' })); }}>
+            <form className="form" onSubmit={(e) => { e.preventDefault(); executar(() => enviar('/clientes', { nome: formCliente.nome, telefone: formCliente.telefone || null, telefone2: formCliente.telefone2 || null, codigo_origem: formCliente.codigo_origem || null }), 'Cliente cadastrado com sucesso.', () => setFormCliente({ nome: '', telefone: '', telefone2: '', codigo_origem: '' })); }}>
               <h2>Novo cliente</h2>
               <label>Nome<input required value={formCliente.nome} onChange={(e) => setFormCliente({ ...formCliente, nome: e.target.value })} /></label>
-              <label>Telefone<input value={formCliente.telefone} onChange={(e) => setFormCliente({ ...formCliente, telefone: e.target.value })} /></label>
+              <label>Telefone principal<input value={formCliente.telefone} onChange={(e) => setFormCliente({ ...formCliente, telefone: e.target.value })} placeholder="(94) 99999-0000" /></label>
+              <label>Segundo contato<input value={formCliente.telefone2} onChange={(e) => setFormCliente({ ...formCliente, telefone2: e.target.value })} placeholder="Telefone alternativo para chamamento" /></label>
               <label>Código de origem<input value={formCliente.codigo_origem} onChange={(e) => setFormCliente({ ...formCliente, codigo_origem: e.target.value })} /></label>
               <button className="primary" type="submit">Cadastrar cliente</button>
             </form>
@@ -792,7 +798,7 @@ function App() {
               <label>Buscar cliente<input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Digite o nome" /></label>
               <button className="primary" type="button" onClick={() => carregar()}>Buscar</button>
             </div>
-            <Tabela colunas={['Código', 'Cliente', 'Contato', 'Código de origem']} linhas={clientes.map((cliente) => [cliente.id, cliente.nome, texto(cliente.telefone), texto(cliente.codigo_origem)])} />
+            <Tabela colunas={['Código', 'Cliente', 'Telefone principal', 'Segundo contato', 'Código de origem']} linhas={clientes.map((cliente) => [cliente.id, cliente.nome, texto(cliente.telefone), texto(cliente.telefone2), texto(cliente.codigo_origem)])} />
           </div>
         )}
 

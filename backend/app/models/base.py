@@ -32,6 +32,8 @@ class Cliente(Timestamped):
     codigo_origem: Mapped[str | None] = mapped_column(String(80), index=True)
     nome: Mapped[str] = mapped_column(String(180), nullable=False, index=True)
     telefone: Mapped[str | None] = mapped_column(String(20), index=True)
+    # Segundo contato (telefone alternativo) para chamamento futuro.
+    telefone2: Mapped[str | None] = mapped_column(String(20), index=True)
     email: Mapped[str | None] = mapped_column(String(180), index=True)
     cpf_cnpj: Mapped[str | None] = mapped_column(String(20), index=True)
     cidade: Mapped[str | None] = mapped_column(String(120))
