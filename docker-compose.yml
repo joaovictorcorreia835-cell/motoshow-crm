@@ -1,0 +1,10 @@
+services:
+  crm:
+    build: .
+    ports: ["8000:10000"]
+    environment:
+      APP_ENV: development
+      DATABASE_URL: sqlite:///./motoshow_crm.db
+      CRM_DISPAROS_ATIVOS: "false"
+      WHATSAPP_MODO_SIMULACAO: "true"
+      IA_RESPOSTAS_AUTOMATICAS: "false"

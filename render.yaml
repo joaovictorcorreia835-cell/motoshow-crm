@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: motoshow-crm
+    runtime: docker
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_ENV
+        value: development
+      - key: CRM_DISPAROS_ATIVOS
+        value: "false"
+      - key: WHATSAPP_MODO_SIMULACAO
+        value: "true"
+      - key: IA_RESPOSTAS_AUTOMATICAS
+        value: "false"
+      - key: DATABASE_URL
+        sync: false
