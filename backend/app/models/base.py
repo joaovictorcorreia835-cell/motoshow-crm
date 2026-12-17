@@ -1,0 +1,100 @@
+from datetime import datetime
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, Float, Integer
+from sqlalchemy.orm import Mapped, mapped_column
+from app.core.database import Base
+
+
+class Timestamped(Base):
+    __abstract__ = True
+    criado_em: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    atualizado_em: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class Unidade(Timestamped):
+    __tablename__ = "unidades"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    ativa: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+class Usuario(Timestamped):
+    __tablename__ = "usuarios"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(180), unique=True, index=True)
+    senha_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    perfil: Mapped[str] = mapped_column(String(40), default="CONSULTOR", nullable=False)
+    unidade_id: Mapped[int | None] = mapped_column(ForeignKey("unidades.id"))
+    ativo: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Cliente(Timestamped):
+    __tablename__ = "clientes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    codigo_origem: Mapped[str | None] = mapped_column(String(80), index=True)
+    nome: Mapped[str] = mapped_column(String(180), nullable=False, index=True)
+    telefone: Mapped[str | None] = mapped_column(String(20), index=True)
+    unidade_id: Mapped[int | None] = mapped_column(ForeignKey("unidades.id"))
+
+
+class Motocicleta(Timestamped):
+    __tablename__ = "motocicletas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True)
+    chassi: Mapped[str | None] = mapped_column(String(40), unique=True, index=True)
+    modelo: Mapped[str | None] = mapped_column(String(120))
+    placa: Mapped[str | None] = mapped_column(String(12), index=True)
+
+class Passagem(Timestamped):
+    __tablename__ = "passagens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True)
+    motocicleta_id: Mapped[int | None] = mapped_column(ForeignKey("motocicletas.id"))
+    origem: Mapped[str] = mapped_column(String(30), default="MANUAL")
+    status: Mapped[str] = mapped_column(String(30), default="REALIZADA")
+    faturamento: Mapped[float | None] = mapped_column(Float)
+
+
+class Campanha(Timestamped):
+    __tablename__ = "campanhas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(140), nullable=False)
+    objetivo: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="RASCUNHO", nullable=False, index=True)
+    unidade_id: Mapped[int | None] = mapped_column(ForeignKey("unidades.id"))
+
+class CampanhaContato(Timestamped):
+    __tablename__ = "campanha_clientes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campanha_id: Mapped[int] = mapped_column(ForeignKey("campanhas.id"), index=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="PENDENTE")
+
+class Agendamento(Timestamped):
+    __tablename__ = "agendamentos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="PENDENTE")
+    data_hora: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    tipo_servico: Mapped[str] = mapped_column(String(80), nullable=False)
+
+class Oportunidade(Timestamped):
+    __tablename__ = "oportunidades"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True)
+    etapa: Mapped[str] = mapped_column(String(40), default="IDENTIFICADO")
+    valor_previsto: Mapped[float | None] = mapped_column(Float)
+
+class Conversa(Timestamped):
+    __tablename__ = "conversas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="ABERTA")
+    responsavel_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"))
+
+
+class LogAuditoria(Timestamped):
+    __tablename__ = "logs_auditoria"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    acao: Mapped[str] = mapped_column(String(100), nullable=False)
+    entidade: Mapped[str] = mapped_column(String(100), nullable=False)
+    entidade_id: Mapped[str] = mapped_column(String(80), nullable=False)
+    detalhe: Mapped[str | None] = mapped_column(Text)
