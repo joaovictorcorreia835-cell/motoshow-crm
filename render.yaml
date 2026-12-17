@@ -2,6 +2,7 @@ services:
   - type: web
     name: motoshow-crm
     runtime: docker
+    plan: free
     healthCheckPath: /healthz
     envVars:
       - key: APP_ENV
