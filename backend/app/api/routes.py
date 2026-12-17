@@ -90,6 +90,21 @@ def criar_agendamento(payload: AgendamentoCriar, db: Session = Depends(get_db)):
     item = Agendamento(cliente_id=payload.cliente_id, data_hora=data, tipo_servico=payload.tipo_servico)
     db.add(item); db.commit(); db.refresh(item); return item
 
+@router.get('/motocicletas')
+def listar_motocicletas(db: Session = Depends(get_db)):
+    consulta = select(Motocicleta, Cliente.nome).join(Cliente, Cliente.id == Motocicleta.cliente_id).order_by(Cliente.nome, Motocicleta.modelo).limit(200)
+    return [{'id': item.id, 'cliente_id': item.cliente_id, 'cliente_nome': nome, 'chassi': item.chassi, 'modelo': item.modelo, 'placa': item.placa, 'criado_em': item.criado_em} for item, nome in db.execute(consulta).all()]
+
+@router.get('/passagens')
+def listar_passagens(db: Session = Depends(get_db)):
+    consulta = select(Passagem, Cliente.nome).join(Cliente, Cliente.id == Passagem.cliente_id).order_by(Passagem.criado_em.desc()).limit(200)
+    return [{'id': item.id, 'cliente_id': item.cliente_id, 'cliente_nome': nome, 'motocicleta_id': item.motocicleta_id, 'origem': item.origem, 'status': item.status, 'faturamento': item.faturamento, 'criado_em': item.criado_em} for item, nome in db.execute(consulta).all()]
+
+@router.get('/agendamentos')
+def listar_agendamentos(db: Session = Depends(get_db)):
+    consulta = select(Agendamento, Cliente.nome).join(Cliente, Cliente.id == Agendamento.cliente_id).order_by(Agendamento.data_hora).limit(200)
+    return [{'id': item.id, 'cliente_id': item.cliente_id, 'cliente_nome': nome, 'status': item.status, 'data_hora': item.data_hora, 'tipo_servico': item.tipo_servico, 'criado_em': item.criado_em} for item, nome in db.execute(consulta).all()]
+
 @router.get('/segmentacoes/inativos')
 def clientes_inativos(dias: int = 90, unidade_id: int | None = None, db: Session = Depends(get_db)):
     if dias not in {30, 60, 90, 180, 365}: raise HTTPException(422, 'Período não permitido')
