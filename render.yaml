@@ -13,4 +13,6 @@ services:
       - key: IA_RESPOSTAS_AUTOMATICAS
         value: "false"
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: motoshow-crm-db
+          property: connectionString
