@@ -21,7 +21,8 @@ def frontend():
 
 
 COLUNAS_NOVAS = {
-    "clientes": {"email": "VARCHAR(180)", "cpf_cnpj": "VARCHAR(20)", "cidade": "VARCHAR(120)"},
+    "clientes": {"email": "VARCHAR(180)", "cpf_cnpj": "VARCHAR(20)", "cidade": "VARCHAR(120)",
+                 "whatsapp_opt_in": "BOOLEAN DEFAULT FALSE", "whatsapp_opt_out_em": "TIMESTAMP"},
     "motocicletas": {"ano": "VARCHAR(10)", "data_compra": "DATE", "km": "INTEGER"},
     "passagens": {"data_passagem": "TIMESTAMP", "km": "INTEGER", "tipo_servico": "VARCHAR(80)",
                   "numero_os": "VARCHAR(30)", "observacao": "TEXT"},
@@ -38,6 +39,9 @@ def _migracao_leve() -> None:
                     existentes = {linha[1] for linha in conexao.execute(text(f"PRAGMA table_info({tabela})"))}
                     if coluna not in existentes:
                         conexao.execute(text(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}"))
+        # Índices do WhatsApp (sintaxe válida em PostgreSQL e SQLite).
+        # A tabela mensagens_whatsapp é criada pelo create_all no startup.
+        conexao.execute(text("CREATE INDEX IF NOT EXISTS ix_clientes_whatsapp_opt_in ON clientes (whatsapp_opt_in)"))
         if engine.dialect.name == "postgresql":
             conexao.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_passagens_numero_os ON passagens (numero_os) WHERE numero_os IS NOT NULL"))
             conexao.execute(text("CREATE INDEX IF NOT EXISTS ix_clientes_cpf_cnpj ON clientes (cpf_cnpj)"))

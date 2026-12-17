@@ -3,13 +3,40 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    """Configuração por variáveis de ambiente (nomes em maiúsculas).
+
+    WhatsApp nasce DESLIGADO e sem credenciais: nenhum envio real acontece
+    até WHATSAPP_ENABLED=true, WHATSAPP_ACCESS_TOKEN e
+    WHATSAPP_PHONE_NUMBER_ID estarem definidos E CRM_DISPAROS_ATIVOS=true.
+    Tokens nunca devem ser expostos em endpoints/logs.
+    """
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
     app_env: str = "development"
     database_url: str = "sqlite:///./motoshow_crm.db"
     secret_key: str = "development-only"
     crm_disparos_ativos: bool = False
+    # Legado/compatibilidade: o modo efetivo é calculado em
+    # app.services.whatsapp.pode_enviar_real(); sem todas as condições
+    # acima, tudo é SIMULADO independentemente deste campo.
     whatsapp_modo_simulacao: bool = True
     ia_respostas_automaticas: bool = False
+
+    # --- WhatsApp Cloud API (Meta) ---
+    whatsapp_enabled: bool = False
+    whatsapp_access_token: str | None = None
+    whatsapp_phone_number_id: str | None = None
+    whatsapp_business_account_id: str | None = None
+    whatsapp_template_lembrete: str = "lembrete_revisao"
+    whatsapp_template_language: str = "pt_BR"
+    whatsapp_verify_token: str | None = None
+    # Opcional, recomendado: valida X-Hub-Signature-256 do webhook.
+    whatsapp_app_secret: str | None = None
+    whatsapp_api_version: str = "v21.0"
+    # Janela padrão de elegibilidade do lembrete de revisão (dias desde a
+    # última passagem): >= dias_min e < dias_max.
+    whatsapp_lembrete_dias_min: int = 150
+    whatsapp_lembrete_dias_max: int = 400
 
 
 @lru_cache

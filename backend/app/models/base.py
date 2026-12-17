@@ -36,6 +36,10 @@ class Cliente(Timestamped):
     cpf_cnpj: Mapped[str | None] = mapped_column(String(20), index=True)
     cidade: Mapped[str | None] = mapped_column(String(120))
     unidade_id: Mapped[int | None] = mapped_column(ForeignKey("unidades.id"))
+    # WhatsApp: opt-in explícito, padrão desligado. Sem opt-in (ou com
+    # opt-out registrado) o cliente nunca entra na fila de lembretes.
+    whatsapp_opt_in: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    whatsapp_opt_out_em: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Motocicleta(Timestamped):
@@ -109,3 +113,27 @@ class LogAuditoria(Timestamped):
     entidade: Mapped[str] = mapped_column(String(100), nullable=False)
     entidade_id: Mapped[str] = mapped_column(String(80), nullable=False)
     detalhe: Mapped[str | None] = mapped_column(Text)
+
+
+class MensagemWhatsApp(Timestamped):
+    """Fila/histórico de mensagens WhatsApp (lembrete de revisão etc.).
+
+    status: RASCUNHO | AGENDADA | SIMULADA | ENVIADA | FALHA | ENTREGUE | LIDA
+    SIMULADA = processada com envio real desligado/sem credenciais (nada saiu).
+    `variaveis` guarda JSON (texto) com os parâmetros do template, na ordem
+    nome/modelo/ultima_revisao/km/proxima_revisao.
+    """
+    __tablename__ = "mensagens_whatsapp"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"), index=True, nullable=False)
+    campanha_id: Mapped[int | None] = mapped_column(ForeignKey("campanhas.id"), index=True)
+    motocicleta_id: Mapped[int | None] = mapped_column(ForeignKey("motocicletas.id"), index=True)
+    template: Mapped[str] = mapped_column(String(120), nullable=False)
+    telefone_destino: Mapped[str] = mapped_column(String(20), nullable=False)
+    variaveis: Mapped[str | None] = mapped_column(Text)
+    mensagem_preview: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="RASCUNHO", nullable=False, index=True)
+    agendada_para: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    enviada_em: Mapped[datetime | None] = mapped_column(DateTime)
+    provider_message_id: Mapped[str | None] = mapped_column(String(120), index=True)
+    erro: Mapped[str | None] = mapped_column(Text)

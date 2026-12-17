@@ -92,3 +92,42 @@ class ImportacaoLote(BaseModel):
     clientes: list[ImportacaoCliente] = []
     motocicletas: list[ImportacaoMotocicleta] = []
     passagens: list[ImportacaoPassagem] = []
+
+
+# --- WhatsApp (lembrete de revisão) ---
+# Nenhum schema carrega token/segredo; status expõe apenas booleanos.
+
+class WhatsAppPreviewRequest(BaseModel):
+    dias_min: int = Field(default=150, ge=0, le=3650)
+    dias_max: int = Field(default=400, ge=1, le=3650)
+    limite: int = Field(default=100, ge=1, le=500)
+    cliente_ids: list[int] | None = None
+    # False (padrão): só gera previews, sem gravar nada.
+    # True: grava os previews como RASCUNHO na fila.
+    gravar_rascunho: bool = False
+    campanha_id: int | None = None
+
+
+class WhatsAppLembretesCriar(BaseModel):
+    # Sem cliente_ids: usa todos os elegíveis na janela de dias.
+    # Com cliente_ids: restringe aos informados (opt-in continua exigido).
+    cliente_ids: list[int] | None = None
+    dias_min: int = Field(default=150, ge=0, le=3650)
+    dias_max: int = Field(default=400, ge=1, le=3650)
+    limite: int = Field(default=100, ge=1, le=500)
+    status: str = Field(default="AGENDADA", pattern="^(RASCUNHO|AGENDADA)$")
+    agendada_para: datetime | None = None
+    campanha_id: int | None = None
+
+
+class WhatsAppProcessarRequest(BaseModel):
+    limite: int = Field(default=100, ge=1, le=500)
+
+
+class WhatsAppOptInRequest(BaseModel):
+    # Opcional: atualiza o telefone ao registrar o consentimento.
+    telefone: str | None = Field(default=None, max_length=20)
+
+
+class WhatsAppOptOutRequest(BaseModel):
+    motivo: str | None = Field(default=None, max_length=200)

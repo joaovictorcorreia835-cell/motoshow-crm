@@ -33,3 +33,46 @@ button.primary:hover{background:#d72632}
 .toolbar{display:flex;gap:12px;align-items:end;margin:18px 0 4px}
 .toolbar label{flex:1;max-width:420px}
 @media(max-width:700px){aside{width:70px;padding:12px 8px}.brand{font-size:0}.brand:after{content:'M';font-size:25px}.brand small{font-size:0}aside button{font-size:0;text-align:center}aside button:first-letter{font-size:16px}section{padding:16px}header{display:block}.panel>label{align-items:flex-start;flex-direction:column}}
+
+/* Campanhas / Lembretes WhatsApp */
+textarea{padding:9px;background:#10283e;color:white;border:1px solid #38536a;border-radius:5px;font:inherit;resize:vertical;width:100%}
+textarea:focus,input:focus,select:focus{outline:2px solid #ba1d26;outline-offset:1px}
+input[type=checkbox]{width:16px;height:16px;accent-color:#ba1d26;cursor:pointer}
+button.secondary{border:1px solid #38536a;border-radius:5px;background:#13283d;color:#edf5fa;padding:10px 16px;cursor:pointer;font:inherit;font-weight:bold}
+button.secondary:hover:not(:disabled){background:#1c3951}
+button.primary:disabled,button.secondary:disabled{opacity:.45;cursor:not-allowed}
+.notice-warn{background:#4a3510;border:1px solid #8a6414;color:#f5dfae;padding:14px;border-radius:6px;line-height:1.5}
+.cards .card-valor-texto{font-size:20px}
+.card-detalhe{display:block;color:#91a5b7;font-size:12px;margin-top:6px;line-height:1.4}
+.wa-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr);gap:20px;align-items:start}
+.wa-form{display:flex;flex-direction:column;gap:14px}
+.wa-dias{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center;color:#91a5b7}
+.chip{border:1px solid #38536a;border-radius:999px;background:#10283e;color:#9fd8c9;padding:5px 11px;cursor:pointer;font:12px monospace}
+.chip:hover{background:#1c3951;color:#fff}
+.wa-acoes{display:flex;flex-wrap:wrap;gap:10px}
+.wa-exemplo-titulo{display:block;color:#91a5b7;letter-spacing:1px;text-transform:uppercase;font-size:11px;margin-bottom:8px}
+.wa-chat{background:#0b141a;background-image:radial-gradient(rgba(255,255,255,.045) 1px,transparent 1px);background-size:18px 18px;border:1px solid #1c3951;border-radius:10px;padding:12px;min-width:0}
+.wa-contato{display:flex;align-items:center;gap:10px;padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid #1f2c34;color:#e9edef}
+.wa-contato b{display:block;font-size:14px}
+.wa-contato small{display:block;color:#8696a0;font-size:12px;margin-top:2px}
+.wa-contato .badge{margin-left:auto}
+.wa-avatar{width:34px;height:34px;border-radius:50%;background:#ba1d26;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:bold;flex-shrink:0}
+.wa-balao{position:relative;background:#005c4b;color:#e7ffdb;border-radius:8px;border-top-right-radius:0;padding:9px 11px 6px;margin-left:auto;max-width:92%;box-shadow:0 1px 2px rgba(0,0,0,.35)}
+.wa-balao:after{content:'';position:absolute;top:0;right:-8px;border:4px solid transparent;border-top-color:#005c4b;border-left-color:#005c4b}
+.wa-balao p{margin:0;white-space:pre-wrap;word-break:break-word;line-height:1.45;font-size:13.5px}
+.wa-balao small{display:block;text-align:right;color:#a8c8bc;font-size:11px;margin-top:4px}
+.wa-previews{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;margin-top:14px}
+.wa-fila-cabecalho{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.wa-fila-cabecalho h2{margin:0}
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:bold;letter-spacing:.5px;white-space:nowrap}
+.badge-rascunho{background:#33475c;color:#c7d5e1}
+.badge-pendente{background:#33475c;color:#c7d5e1}
+.badge-agendada{background:#14406e;color:#a9d3ff}
+.badge-simulada{background:#5c4710;color:#ffd97a}
+.badge-enviada{background:#14532d;color:#8fe3ae}
+.badge-falha{background:#5b1d26;color:#ffb3ba}
+.badge-cancelada{background:#3a3a3a;color:#bdbdbd}
+td.celula-preview{white-space:normal;min-width:220px;max-width:420px;color:#c7d5e1;line-height:1.4}
+@media(max-width:900px){.wa-grid{grid-template-columns:1fr}}
+@media(max-width:700px){.wa-dias{grid-template-columns:1fr}.wa-acoes button{flex:1}td.celula-preview{min-width:160px}}

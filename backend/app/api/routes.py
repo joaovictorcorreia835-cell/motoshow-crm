@@ -1,13 +1,22 @@
-from fastapi import APIRouter, Depends, HTTPException
+import hashlib
+import hmac
+import json
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from datetime import datetime, timedelta
 from sqlalchemy import func
-from app.models.base import Agendamento, Campanha, Cliente, LogAuditoria, Motocicleta, Oportunidade, Passagem, Unidade, Usuario
-from app.schemas.crm import AgendamentoCriar, CampanhaCriar, ClienteCriar, ImportacaoLote, Login, MotocicletaCriar, PassagemCriar, UnidadeCriar, UsuarioCriar
+from app.models.base import Agendamento, Campanha, Cliente, LogAuditoria, MensagemWhatsApp, Motocicleta, Oportunidade, Passagem, Unidade, Usuario
+from app.schemas.crm import AgendamentoCriar, CampanhaCriar, ClienteCriar, ImportacaoLote, Login, MotocicletaCriar, PassagemCriar, UnidadeCriar, UsuarioCriar, WhatsAppLembretesCriar, WhatsAppOptInRequest, WhatsAppOptOutRequest, WhatsAppPreviewRequest, WhatsAppProcessarRequest
 from app.core.security import hash_password, verify_password
+from app.services import whatsapp as whatsapp_service
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1")
 
@@ -227,3 +236,238 @@ def importar_lote(payload: ImportacaoLote, db: Session = Depends(get_db)):
                         detalhe=str(resultado)))
     db.commit()
     return resultado
+
+
+# ------------------------------------------------------------------ WhatsApp
+# Padrão: desligado/simulado. Envio real exige WHATSAPP_ENABLED=true +
+# WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID + CRM_DISPAROS_ATIVOS=true.
+# Nenhum endpoint abaixo expõe token/segredo (só booleanos de presença).
+
+def _mensagem_whatsapp_dict(m: MensagemWhatsApp) -> dict:
+    try:
+        variaveis = json.loads(m.variaveis or "{}")
+    except (ValueError, TypeError):
+        variaveis = {}
+    return {
+        "id": m.id, "cliente_id": m.cliente_id, "campanha_id": m.campanha_id,
+        "motocicleta_id": m.motocicleta_id, "template": m.template,
+        "telefone_destino": m.telefone_destino, "variaveis": variaveis,
+        "mensagem_preview": m.mensagem_preview, "status": m.status,
+        "agendada_para": m.agendada_para.isoformat() if m.agendada_para else None,
+        "enviada_em": m.enviada_em.isoformat() if m.enviada_em else None,
+        "provider_message_id": m.provider_message_id, "erro": m.erro,
+        "criado_em": m.criado_em.isoformat() if m.criado_em else None,
+        "atualizado_em": m.atualizado_em.isoformat() if m.atualizado_em else None,
+    }
+
+
+def _validar_janela(dias_min: int, dias_max: int) -> None:
+    if dias_max <= dias_min:
+        raise HTTPException(422, "dias_max deve ser maior que dias_min")
+
+
+@router.get("/whatsapp/status")
+def whatsapp_status():
+    cfg = settings()
+    pode_real = whatsapp_service.pode_enviar_real(cfg)
+    return {
+        "enabled": cfg.whatsapp_enabled,
+        "configurado": bool(cfg.whatsapp_access_token and cfg.whatsapp_phone_number_id),
+        "tem_access_token": bool(cfg.whatsapp_access_token),
+        "tem_phone_number_id": bool(cfg.whatsapp_phone_number_id),
+        "tem_business_account_id": bool(cfg.whatsapp_business_account_id),
+        "tem_verify_token": bool(cfg.whatsapp_verify_token),
+        "disparos_ativos": cfg.crm_disparos_ativos,
+        "pode_enviar_real": pode_real,
+        "modo_simulacao": not pode_real,
+        "motivos_bloqueio": whatsapp_service.motivos_bloqueio(cfg),
+        "template_lembrete": cfg.whatsapp_template_lembrete,
+        "template_language": cfg.whatsapp_template_language,
+        "api_version": cfg.whatsapp_api_version,
+        "lembrete_dias_min": cfg.whatsapp_lembrete_dias_min,
+        "lembrete_dias_max": cfg.whatsapp_lembrete_dias_max,
+    }
+
+
+@router.get("/whatsapp/elegiveis")
+def whatsapp_elegiveis(dias_min: int | None = None, dias_max: int | None = None,
+                       limite: int = 100, db: Session = Depends(get_db)):
+    cfg = settings()
+    dias_min = cfg.whatsapp_lembrete_dias_min if dias_min is None else dias_min
+    dias_max = cfg.whatsapp_lembrete_dias_max if dias_max is None else dias_max
+    if dias_min < 0 or dias_max < 1:
+        raise HTTPException(422, "dias_min/dias_max inválidos")
+    _validar_janela(dias_min, dias_max)
+    itens = whatsapp_service.listar_elegiveis(db, dias_min=dias_min, dias_max=dias_max, limite=limite)
+    return {"total": len(itens), "dias_min": dias_min, "dias_max": dias_max, "itens": itens}
+
+
+@router.post("/whatsapp/lembretes/preview")
+def whatsapp_lembretes_preview(payload: WhatsAppPreviewRequest, db: Session = Depends(get_db)):
+    """Gera previews sem gravar (padrão) ou grava como RASCUNHO se pedido."""
+    _validar_janela(payload.dias_min, payload.dias_max)
+    itens = whatsapp_service.listar_elegiveis(
+        db, dias_min=payload.dias_min, dias_max=payload.dias_max,
+        limite=payload.limite, cliente_ids=payload.cliente_ids)
+    gravados = ignorados = 0
+    if payload.gravar_rascunho and itens:
+        criadas, ignorados = whatsapp_service.criar_fila(
+            db, itens, status="RASCUNHO", campanha_id=payload.campanha_id)
+        db.add(LogAuditoria(acao="WHATSAPP_PREVIEW_RASCUNHO", entidade="mensagens_whatsapp",
+                            entidade_id="lote", detalhe=f"criadas={len(criadas)} ignoradas={ignorados}"))
+        db.commit()
+        gravados = len(criadas)
+    return {"total": len(itens), "gravados_rascunho": gravados,
+            "ignorados_duplicados": ignorados, "itens": itens}
+
+
+@router.post("/whatsapp/lembretes", status_code=201)
+def whatsapp_lembretes_criar(payload: WhatsAppLembretesCriar, db: Session = Depends(get_db)):
+    """Cria a fila (AGENDADA ou RASCUNHO) a partir dos elegíveis/cliente_ids.
+
+    Opt-in é sempre exigido; quem já tem pendente do mesmo template é pulado.
+    Criar a fila NÃO envia nada — o envio (ou simulação) é em /fila/processar.
+    """
+    _validar_janela(payload.dias_min, payload.dias_max)
+    itens = whatsapp_service.listar_elegiveis(
+        db, dias_min=payload.dias_min, dias_max=payload.dias_max,
+        limite=payload.limite, cliente_ids=payload.cliente_ids)
+    criadas, ignorados = whatsapp_service.criar_fila(
+        db, itens, status=payload.status, agendada_para=payload.agendada_para,
+        campanha_id=payload.campanha_id)
+    db.add(LogAuditoria(acao="WHATSAPP_FILA_CRIAR", entidade="mensagens_whatsapp",
+                        entidade_id="lote",
+                        detalhe=f"status={payload.status} criadas={len(criadas)} ignoradas={ignorados}"))
+    db.commit()
+    for m in criadas:
+        db.refresh(m)
+    return {"criadas": len(criadas), "ignoradas_duplicados": ignorados,
+            "elegiveis": len(itens), "modo_simulacao": not whatsapp_service.pode_enviar_real(),
+            "itens": [_mensagem_whatsapp_dict(m) for m in criadas]}
+
+
+@router.post("/whatsapp/fila/processar")
+def whatsapp_fila_processar(payload: WhatsAppProcessarRequest | None = None,
+                            db: Session = Depends(get_db)):
+    """Processa AGENDADA vencidas: SIMULADA sem credenciais/disparo ativo."""
+    resumo = whatsapp_service.processar_fila(db, limite=(payload.limite if payload else 100))
+    db.add(LogAuditoria(acao="WHATSAPP_FILA_PROCESSAR", entidade="mensagens_whatsapp",
+                        entidade_id="lote", detalhe=str(resumo)))
+    db.commit()
+    return resumo
+
+
+@router.get("/whatsapp/fila")
+def whatsapp_fila(status: str | None = None, limite: int = 100, db: Session = Depends(get_db)):
+    consulta = select(MensagemWhatsApp).order_by(MensagemWhatsApp.criado_em.desc(), MensagemWhatsApp.id.desc())
+    if status:
+        status = status.upper()
+        if status not in whatsapp_service.STATUS_VALIDOS:
+            raise HTTPException(422, f"Status inválido; use um de {sorted(whatsapp_service.STATUS_VALIDOS)}")
+        consulta = consulta.where(MensagemWhatsApp.status == status)
+    mensagens = db.scalars(consulta.limit(max(1, min(limite, 500)))).all()
+    return {"total": len(mensagens), "itens": [_mensagem_whatsapp_dict(m) for m in mensagens]}
+
+
+@router.post("/clientes/{cliente_id}/whatsapp-optin")
+def cliente_whatsapp_optin(cliente_id: int, payload: WhatsAppOptInRequest | None = None,
+                           db: Session = Depends(get_db)):
+    cliente = db.get(Cliente, cliente_id)
+    if not cliente:
+        raise HTTPException(404, "Cliente não encontrado")
+    if payload and payload.telefone:
+        if not whatsapp_service.normalizar_telefone_br(payload.telefone):
+            raise HTTPException(422, "Telefone BR inválido")
+        cliente.telefone = payload.telefone
+    cliente.whatsapp_opt_in = True
+    cliente.whatsapp_opt_out_em = None
+    db.add(LogAuditoria(acao="WHATSAPP_OPTIN", entidade="cliente", entidade_id=str(cliente.id)))
+    db.commit(); db.refresh(cliente)
+    return {"cliente_id": cliente.id, "whatsapp_opt_in": cliente.whatsapp_opt_in,
+            "whatsapp_opt_out_em": None,
+            "telefone_normalizado": whatsapp_service.normalizar_telefone_br(cliente.telefone)}
+
+
+@router.post("/clientes/{cliente_id}/whatsapp-optout")
+def cliente_whatsapp_optout(cliente_id: int, payload: WhatsAppOptOutRequest | None = None,
+                            db: Session = Depends(get_db)):
+    cliente = db.get(Cliente, cliente_id)
+    if not cliente:
+        raise HTTPException(404, "Cliente não encontrado")
+    cliente.whatsapp_opt_in = False
+    cliente.whatsapp_opt_out_em = datetime.utcnow()
+    db.add(LogAuditoria(acao="WHATSAPP_OPTOUT", entidade="cliente", entidade_id=str(cliente.id),
+                        detalhe=(payload.motivo if payload else None)))
+    db.commit(); db.refresh(cliente)
+    return {"cliente_id": cliente.id, "whatsapp_opt_in": cliente.whatsapp_opt_in,
+            "whatsapp_opt_out_em": cliente.whatsapp_opt_out_em.isoformat()}
+
+
+@router.get("/webhooks/whatsapp")
+def whatsapp_webhook_verificar(
+    hub_mode: str | None = Query(default=None, alias="hub.mode"),
+    hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
+    hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
+):
+    """Verificação do webhook da Meta: devolve hub.challenge se o token bate."""
+    cfg = settings()
+    if (hub_mode == "subscribe" and cfg.whatsapp_verify_token and hub_verify_token
+            and hmac.compare_digest(hub_verify_token, cfg.whatsapp_verify_token)
+            and hub_challenge is not None):
+        return PlainTextResponse(hub_challenge)
+    logger.warning("Webhook WhatsApp: verificação recusada (mode=%s)", hub_mode)
+    raise HTTPException(403, "Verificação do webhook recusada")
+
+
+@router.post("/webhooks/whatsapp")
+async def whatsapp_webhook_eventos(request: Request, db: Session = Depends(get_db)):
+    """Stub seguro de eventos: atualiza status só de provider_message_id
+    conhecido, sem regredir status (LIDA não volta p/ ENTREGUE etc.).
+    Se WHATSAPP_APP_SECRET estiver definido, exige X-Hub-Signature-256 válida.
+    Mensagens recebidas são apenas registradas em log (sem resposta automática).
+    """
+    corpo = await request.body()
+    cfg = settings()
+    if cfg.whatsapp_app_secret:
+        assinatura = request.headers.get("x-hub-signature-256", "")
+        esperado = "sha256=" + hmac.new(
+            cfg.whatsapp_app_secret.encode("utf-8"), corpo, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(assinatura, esperado):
+            logger.warning("Webhook WhatsApp: assinatura inválida, evento descartado")
+            raise HTTPException(403, "Assinatura inválida")
+    try:
+        dados = json.loads(corpo.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(400, "JSON inválido")
+
+    mapa_status = {"sent": "ENVIADA", "delivered": "ENTREGUE", "read": "LIDA", "failed": "FALHA"}
+    ordem = {"RASCUNHO": 0, "AGENDADA": 1, "SIMULADA": 1, "FALHA": 2,
+             "ENVIADA": 3, "ENTREGUE": 4, "LIDA": 5}
+    atualizadas = recebidas = 0
+    for entry in dados.get("entry") or []:
+        for change in entry.get("changes") or []:
+            valor = change.get("value") or {}
+            for evento in valor.get("statuses") or []:
+                provider_id = evento.get("id")
+                novo = mapa_status.get(str(evento.get("status", "")).lower())
+                if not provider_id or not novo:
+                    continue
+                mensagem = db.scalar(select(MensagemWhatsApp).where(
+                    MensagemWhatsApp.provider_message_id == provider_id))
+                if mensagem is None:
+                    logger.info("Webhook WhatsApp: status p/ id desconhecido ignorado")
+                    continue
+                if ordem.get(novo, 0) >= ordem.get(mensagem.status, 0):
+                    mensagem.status = novo
+                    if novo == "FALHA":
+                        mensagem.erro = str(evento.get("errors") or "Falha reportada pela Meta")[:500]
+                    atualizadas += 1
+            for recebida in valor.get("messages") or []:
+                recebidas += 1
+                # Sem confiar no conteúdo nem responder: só registra o fato.
+                logger.info("Webhook WhatsApp: mensagem recebida type=%s",
+                            recebida.get("type"))
+    if atualizadas:
+        db.commit()
+    logger.info("Webhook WhatsApp: atualizadas=%s recebidas=%s", atualizadas, recebidas)
+    return {"status": "ok", "atualizadas": atualizadas, "recebidas": recebidas}
