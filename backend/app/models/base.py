@@ -1,5 +1,5 @@
-from datetime import datetime
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, Float, Integer
+from datetime import date, datetime
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, String, Text, Float, Integer
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -32,6 +32,9 @@ class Cliente(Timestamped):
     codigo_origem: Mapped[str | None] = mapped_column(String(80), index=True)
     nome: Mapped[str] = mapped_column(String(180), nullable=False, index=True)
     telefone: Mapped[str | None] = mapped_column(String(20), index=True)
+    email: Mapped[str | None] = mapped_column(String(180), index=True)
+    cpf_cnpj: Mapped[str | None] = mapped_column(String(20), index=True)
+    cidade: Mapped[str | None] = mapped_column(String(120))
     unidade_id: Mapped[int | None] = mapped_column(ForeignKey("unidades.id"))
 
 
@@ -42,6 +45,9 @@ class Motocicleta(Timestamped):
     chassi: Mapped[str | None] = mapped_column(String(40), unique=True, index=True)
     modelo: Mapped[str | None] = mapped_column(String(120))
     placa: Mapped[str | None] = mapped_column(String(12), index=True)
+    ano: Mapped[str | None] = mapped_column(String(10))
+    data_compra: Mapped[date | None] = mapped_column(Date)
+    km: Mapped[int | None] = mapped_column(Integer)
 
 class Passagem(Timestamped):
     __tablename__ = "passagens"
@@ -51,6 +57,11 @@ class Passagem(Timestamped):
     origem: Mapped[str] = mapped_column(String(30), default="MANUAL")
     status: Mapped[str] = mapped_column(String(30), default="REALIZADA")
     faturamento: Mapped[float | None] = mapped_column(Float)
+    data_passagem: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    km: Mapped[int | None] = mapped_column(Integer)
+    tipo_servico: Mapped[str | None] = mapped_column(String(80))
+    numero_os: Mapped[str | None] = mapped_column(String(30), unique=True, index=True)
+    observacao: Mapped[str | None] = mapped_column(Text)
 
 
 class Campanha(Timestamped):

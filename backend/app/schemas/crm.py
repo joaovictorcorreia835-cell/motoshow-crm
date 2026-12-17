@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from pydantic import BaseModel, Field
 
 class UsuarioCriar(BaseModel):
@@ -19,6 +20,9 @@ class ClienteCriar(BaseModel):
     nome: str = Field(min_length=2, max_length=180)
     codigo_origem: str | None = Field(default=None, max_length=80)
     telefone: str | None = Field(default=None, max_length=20)
+    email: str | None = Field(default=None, max_length=180)
+    cpf_cnpj: str | None = Field(default=None, max_length=20)
+    cidade: str | None = Field(default=None, max_length=120)
     unidade_id: int | None = None
 
 
@@ -32,13 +36,59 @@ class MotocicletaCriar(BaseModel):
     chassi: str | None = Field(default=None, max_length=40)
     modelo: str | None = Field(default=None, max_length=120)
     placa: str | None = Field(default=None, max_length=12)
+    ano: str | None = Field(default=None, max_length=10)
+    data_compra: date | None = None
+    km: int | None = Field(default=None, ge=0)
 
 class PassagemCriar(BaseModel):
     cliente_id: int
     motocicleta_id: int | None = None
     faturamento: float | None = Field(default=None, ge=0)
+    data_passagem: datetime | None = None
+    km: int | None = Field(default=None, ge=0)
+    tipo_servico: str | None = Field(default=None, max_length=80)
+    numero_os: str | None = Field(default=None, max_length=30)
+    observacao: str | None = None
 
 class AgendamentoCriar(BaseModel):
     cliente_id: int
     data_hora: str
     tipo_servico: str = Field(min_length=3, max_length=80)
+
+
+class ImportacaoCliente(BaseModel):
+    nome: str = Field(min_length=2, max_length=180)
+    codigo_origem: str | None = Field(default=None, max_length=80)
+    telefone: str | None = Field(default=None, max_length=20)
+    email: str | None = Field(default=None, max_length=180)
+    cpf_cnpj: str | None = Field(default=None, max_length=20)
+    cidade: str | None = Field(default=None, max_length=120)
+    unidade_id: int | None = None
+
+class ImportacaoMotocicleta(BaseModel):
+    cliente_cpf_cnpj: str | None = None
+    cliente_codigo_origem: str | None = None
+    chassi: str | None = Field(default=None, max_length=40)
+    modelo: str | None = Field(default=None, max_length=120)
+    placa: str | None = Field(default=None, max_length=12)
+    ano: str | None = Field(default=None, max_length=10)
+    data_compra: date | None = None
+    km: int | None = Field(default=None, ge=0)
+
+class ImportacaoPassagem(BaseModel):
+    cliente_cpf_cnpj: str | None = None
+    cliente_codigo_origem: str | None = None
+    chassi: str | None = Field(default=None, max_length=40)
+    data_passagem: datetime | None = None
+    km: int | None = Field(default=None, ge=0)
+    tipo_servico: str | None = Field(default=None, max_length=80)
+    numero_os: str | None = Field(default=None, max_length=30)
+    observacao: str | None = None
+    origem: str = 'SANCES'
+    status: str = 'REALIZADA'
+    faturamento: float | None = Field(default=None, ge=0)
+
+class ImportacaoLote(BaseModel):
+    clientes: list[ImportacaoCliente] = []
+    motocicletas: list[ImportacaoMotocicleta] = []
+    passagens: list[ImportacaoPassagem] = []

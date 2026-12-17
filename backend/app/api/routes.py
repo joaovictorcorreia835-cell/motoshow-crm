@@ -6,7 +6,7 @@ from app.core.database import get_db
 from datetime import datetime, timedelta
 from sqlalchemy import func
 from app.models.base import Agendamento, Campanha, Cliente, LogAuditoria, Motocicleta, Oportunidade, Passagem, Unidade, Usuario
-from app.schemas.crm import AgendamentoCriar, CampanhaCriar, ClienteCriar, Login, MotocicletaCriar, PassagemCriar, UnidadeCriar, UsuarioCriar
+from app.schemas.crm import AgendamentoCriar, CampanhaCriar, ClienteCriar, ImportacaoLote, Login, MotocicletaCriar, PassagemCriar, UnidadeCriar, UsuarioCriar
 from app.core.security import hash_password, verify_password
 
 router = APIRouter(prefix="/api/v1")
@@ -93,12 +93,12 @@ def criar_agendamento(payload: AgendamentoCriar, db: Session = Depends(get_db)):
 @router.get('/motocicletas')
 def listar_motocicletas(db: Session = Depends(get_db)):
     consulta = select(Motocicleta, Cliente.nome).join(Cliente, Cliente.id == Motocicleta.cliente_id).order_by(Cliente.nome, Motocicleta.modelo).limit(200)
-    return [{'id': item.id, 'cliente_id': item.cliente_id, 'cliente_nome': nome, 'chassi': item.chassi, 'modelo': item.modelo, 'placa': item.placa, 'criado_em': item.criado_em} for item, nome in db.execute(consulta).all()]
+    return [{'id': item.id, 'cliente_id': item.cliente_id, 'cliente_nome': nome, 'chassi': item.chassi, 'modelo': item.modelo, 'placa': item.placa, 'ano': item.ano, 'data_compra': item.data_compra, 'km': item.km, 'criado_em': item.criado_em} for item, nome in db.execute(consulta).all()]
 
 @router.get('/passagens')
 def listar_passagens(db: Session = Depends(get_db)):
-    consulta = select(Passagem, Cliente.nome).join(Cliente, Cliente.id == Passagem.cliente_id).order_by(Passagem.criado_em.desc()).limit(200)
-    return [{'id': item.id, 'cliente_id': item.cliente_id, 'cliente_nome': nome, 'motocicleta_id': item.motocicleta_id, 'origem': item.origem, 'status': item.status, 'faturamento': item.faturamento, 'criado_em': item.criado_em} for item, nome in db.execute(consulta).all()]
+    consulta = select(Passagem, Cliente.nome).join(Cliente, Cliente.id == Passagem.cliente_id).order_by(func.coalesce(Passagem.data_passagem, Passagem.criado_em).desc()).limit(200)
+    return [{'id': item.id, 'cliente_id': item.cliente_id, 'cliente_nome': nome, 'motocicleta_id': item.motocicleta_id, 'origem': item.origem, 'status': item.status, 'faturamento': item.faturamento, 'data_passagem': item.data_passagem, 'km': item.km, 'tipo_servico': item.tipo_servico, 'numero_os': item.numero_os, 'observacao': item.observacao, 'criado_em': item.criado_em} for item, nome in db.execute(consulta).all()]
 
 @router.get('/agendamentos')
 def listar_agendamentos(db: Session = Depends(get_db)):
@@ -108,7 +108,7 @@ def listar_agendamentos(db: Session = Depends(get_db)):
 @router.get('/segmentacoes/inativos')
 def clientes_inativos(dias: int = 90, unidade_id: int | None = None, db: Session = Depends(get_db)):
     if dias not in {30, 60, 90, 180, 365}: raise HTTPException(422, 'Período não permitido')
-    ultima = select(Passagem.cliente_id, func.max(Passagem.criado_em).label('ultima')).group_by(Passagem.cliente_id).subquery()
+    ultima = select(Passagem.cliente_id, func.max(func.coalesce(Passagem.data_passagem, Passagem.criado_em)).label('ultima')).group_by(Passagem.cliente_id).subquery()
     consulta = select(Cliente, ultima.c.ultima).outerjoin(ultima, Cliente.id == ultima.c.cliente_id)
     if unidade_id is not None: consulta = consulta.where(Cliente.unidade_id == unidade_id)
     limite = datetime.utcnow() - timedelta(days=dias)
@@ -117,7 +117,7 @@ def clientes_inativos(dias: int = 90, unidade_id: int | None = None, db: Session
 
 @router.get('/segmentacoes/resumo')
 def resumo_segmentacao(unidade_id: int | None = None, db: Session = Depends(get_db)):
-    base = select(Cliente.id, func.max(Passagem.criado_em).label('ultima'), func.count(Passagem.id).label('passagens')).outerjoin(Passagem, Cliente.id == Passagem.cliente_id).group_by(Cliente.id)
+    base = select(Cliente.id, func.max(func.coalesce(Passagem.data_passagem, Passagem.criado_em)).label('ultima'), func.count(Passagem.id).label('passagens')).outerjoin(Passagem, Cliente.id == Passagem.cliente_id).group_by(Cliente.id)
     if unidade_id is not None: base = base.where(Cliente.unidade_id == unidade_id)
     hoje = datetime.utcnow()
     dados = db.execute(base).all()
@@ -152,3 +152,78 @@ def iniciar_campanha(campanha_id: int, db: Session = Depends(get_db)):
     if not settings().crm_disparos_ativos:
         raise HTTPException(409, "Disparos bloqueados pela configuração do servidor")
     raise HTTPException(409, "Provedor WhatsApp ainda não homologado")
+
+
+def _somente_digitos(valor: str | None) -> str | None:
+    digitos = ''.join(c for c in (valor or '') if c.isdigit())
+    return digitos or None
+
+@router.post('/importacao/lote')
+def importar_lote(payload: ImportacaoLote, db: Session = Depends(get_db)):
+    """Importação em massa idempotente da base Sances (Parauapebas).
+
+    Dedupe: cliente por cpf_cnpj (só dígitos) ou codigo_origem; motocicleta por
+    chassi; passagem por numero_os. Reimportar o mesmo lote não duplica nada:
+    registros existentes têm apenas campos vazios preenchidos. Não dispara
+    mensagens nem cria campanhas.
+    """
+    resultado = {'clientes_criados': 0, 'clientes_atualizados': 0, 'motocicletas_criadas': 0,
+                 'motocicletas_atualizadas': 0, 'passagens_criadas': 0, 'passagens_ignoradas': 0,
+                 'sem_cliente': 0}
+    por_cpf = {}
+    por_codigo = {}
+    for cliente in db.scalars(select(Cliente)).all():
+        if cliente.cpf_cnpj: por_cpf[_somente_digitos(cliente.cpf_cnpj)] = cliente
+        if cliente.codigo_origem: por_codigo[cliente.codigo_origem] = cliente
+
+    def localizar(cpf_cnpj, codigo_origem):
+        if cpf_cnpj and _somente_digitos(cpf_cnpj) in por_cpf: return por_cpf[_somente_digitos(cpf_cnpj)]
+        if codigo_origem and codigo_origem in por_codigo: return por_codigo[codigo_origem]
+        return None
+
+    for item in payload.clientes:
+        dados = item.model_dump(); dados['cpf_cnpj'] = _somente_digitos(dados.get('cpf_cnpj'))
+        cliente = localizar(dados.get('cpf_cnpj'), dados.get('codigo_origem'))
+        if cliente is None:
+            cliente = Cliente(**dados); db.add(cliente); db.flush()
+            resultado['clientes_criados'] += 1
+        else:
+            for campo, valor in dados.items():
+                if valor and not getattr(cliente, campo): setattr(cliente, campo, valor)
+            resultado['clientes_atualizados'] += 1
+        if cliente.cpf_cnpj: por_cpf[_somente_digitos(cliente.cpf_cnpj)] = cliente
+        if cliente.codigo_origem: por_codigo[cliente.codigo_origem] = cliente
+
+    motos_por_chassi = {m.chassi: m for m in db.scalars(select(Motocicleta)).all() if m.chassi}
+    for item in payload.motocicletas:
+        cliente = localizar(item.cliente_cpf_cnpj, item.cliente_codigo_origem)
+        if cliente is None:
+            resultado['sem_cliente'] += 1; continue
+        dados = item.model_dump(exclude={'cliente_cpf_cnpj', 'cliente_codigo_origem'})
+        moto = motos_por_chassi.get(dados.get('chassi')) if dados.get('chassi') else None
+        if moto is None:
+            moto = Motocicleta(cliente_id=cliente.id, **dados); db.add(moto); db.flush()
+            resultado['motocicletas_criadas'] += 1
+        else:
+            for campo, valor in dados.items():
+                if valor and not getattr(moto, campo): setattr(moto, campo, valor)
+            resultado['motocicletas_atualizadas'] += 1
+        if moto.chassi: motos_por_chassi[moto.chassi] = moto
+
+    os_existentes = {n for n in db.scalars(select(Passagem.numero_os)).all() if n}
+    for item in payload.passagens:
+        if item.numero_os and item.numero_os in os_existentes:
+            resultado['passagens_ignoradas'] += 1; continue
+        cliente = localizar(item.cliente_cpf_cnpj, item.cliente_codigo_origem)
+        if cliente is None:
+            resultado['sem_cliente'] += 1; continue
+        moto = motos_por_chassi.get(item.chassi) if item.chassi else None
+        dados = item.model_dump(exclude={'cliente_cpf_cnpj', 'cliente_codigo_origem', 'chassi'})
+        db.add(Passagem(cliente_id=cliente.id, motocicleta_id=moto.id if moto else None, **dados))
+        if item.numero_os: os_existentes.add(item.numero_os)
+        resultado['passagens_criadas'] += 1
+
+    db.add(LogAuditoria(acao='IMPORTACAO_LOTE', entidade='base_sances', entidade_id='parauapebas',
+                        detalhe=str(resultado)))
+    db.commit()
+    return resultado
