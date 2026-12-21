@@ -139,3 +139,9 @@ class MensagemWhatsApp(Timestamped):
     enviada_em: Mapped[datetime | None] = mapped_column(DateTime)
     provider_message_id: Mapped[str | None] = mapped_column(String(120), index=True)
     erro: Mapped[str | None] = mapped_column(Text)
+
+class LoteDisparoWhatsApp(Timestamped):
+    __tablename__ = "lotes_disparo_whatsapp"
+    idempotencia: Mapped[str] = mapped_column(String(36), primary_key=True)
+    selecao: Mapped[str] = mapped_column(Text, nullable=False)
+    resultado: Mapped[str] = mapped_column(Text, nullable=False)

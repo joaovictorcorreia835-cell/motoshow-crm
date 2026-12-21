@@ -7,7 +7,8 @@ class Settings(BaseSettings):
 
     WhatsApp nasce DESLIGADO e sem credenciais: nenhum envio real acontece
     até WHATSAPP_ENABLED=true, WHATSAPP_ACCESS_TOKEN e
-    WHATSAPP_PHONE_NUMBER_ID estarem definidos E CRM_DISPAROS_ATIVOS=true.
+    WHATSAPP_PHONE_NUMBER_ID estarem definidos, CRM_DISPAROS_ATIVOS=true
+    e WHATSAPP_MODO_SIMULACAO=false. Os endpoints atuais só simulam.
     Tokens nunca devem ser expostos em endpoints/logs.
     """
 
@@ -16,9 +17,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./motoshow_crm.db"
     secret_key: str = "development-only"
     crm_disparos_ativos: bool = False
-    # Legado/compatibilidade: o modo efetivo é calculado em
-    # app.services.whatsapp.pode_enviar_real(); sem todas as condições
-    # acima, tudo é SIMULADO independentemente deste campo.
+    # Trava explícita: credenciais e flags não prevalecem sobre a simulação.
     whatsapp_modo_simulacao: bool = True
     ia_respostas_automaticas: bool = False
 

@@ -1,3 +1,4 @@
+from uuid import UUID
 from datetime import date, datetime
 from pydantic import BaseModel, Field
 
@@ -134,3 +135,14 @@ class WhatsAppOptInRequest(BaseModel):
 
 class WhatsAppOptOutRequest(BaseModel):
     motivo: str | None = Field(default=None, max_length=200)
+
+class WhatsAppContatoSelecionado(BaseModel):
+    cliente_id: int = Field(gt=0)
+    motocicleta_id: int | None = Field(default=None, gt=0)
+
+
+class WhatsAppDisparoSelecionados(BaseModel):
+    idempotencia: UUID
+    contatos: list[WhatsAppContatoSelecionado] = Field(min_length=1, max_length=100)
+    dias_min: int = Field(default=150, ge=0, le=3650)
+    dias_max: int = Field(default=400, ge=1, le=3650)

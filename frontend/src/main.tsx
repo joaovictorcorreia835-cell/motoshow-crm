@@ -141,7 +141,7 @@ function diasSemRevisao(item: any) {
 }
 
 function idElegivel(item: any, indice: number) {
-  return String(campo(item, ['cliente_id', 'id', 'telefone']) ?? indice);
+  return `${item.cliente_id ?? item.id ?? indice}:${item.motocicleta_id ?? 'sem-moto'}`;
 }
 
 /** Substitui as variáveis do template pelos dados do cliente (preview local). */
@@ -203,6 +203,8 @@ function PaginaCampanhas() {
   const [avisoWa, setAvisoWa] = useState('');
   const [sucessoWa, setSucessoWa] = useState('');
   const templateRef = useRef<HTMLTextAreaElement>(null);
+  const lote = useRef<{ selecao: string; chave: string } | null>(null);
+  const disparando = useRef(false);
 
   const modo = String(campo(statusWa, ['modo', 'mode', 'status']) ?? 'simulação').toUpperCase();
   const envioRealLiberado =
@@ -283,7 +285,7 @@ function PaginaCampanhas() {
     if (!Number.isFinite(min) || !Number.isFinite(max) || min < 0 || max < 0) {
       return 'Informe os dias mínimos e máximos desde a última passagem.';
     }
-    if (min > max) return 'Os dias mínimos não podem ser maiores que os dias máximos.';
+    if (!Number.isInteger(min) || !Number.isInteger(max) || min >= max) return 'Informe dias inteiros, com o máximo maior que o mínimo.';
     if (!template.trim()) return 'Escreva a mensagem do lembrete.';
     return '';
   }
@@ -313,7 +315,8 @@ function PaginaCampanhas() {
       const dados = await buscar(`/whatsapp/elegiveis?dias_min=${Number(diasMin)}&dias_max=${Number(diasMax)}`);
       const lista = listaDe(dados, ['elegiveis', 'clientes', 'itens', 'items']);
       setElegiveis(lista);
-      setSelecionados(lista.map((item, indice) => idElegivel(item, indice)));
+      setSelecionados([]);
+      lote.current = null;
       setPreviews([]);
       setBuscouElegiveis(true);
       if (!lista.length) {
@@ -393,6 +396,39 @@ function PaginaCampanhas() {
         setErroWa(e instanceof Error ? e.message : 'Não foi possível salvar os lembretes na fila.');
       }
     } finally {
+      setAcaoEmCurso('');
+    }
+  }
+
+  async function dispararSelecionados() {
+    if (disparando.current) return;
+    limparMensagens();
+    const problema = validarFormulario(false);
+    if (problema) return setErroWa(problema);
+    const contatos = itensSelecionados().map((item) => ({
+      cliente_id: Number(item.cliente_id),
+      motocicleta_id: item.motocicleta_id == null ? null : Number(item.motocicleta_id),
+    }));
+    if (!contatos.length || contatos.some((item) => !Number.isInteger(item.cliente_id) || item.cliente_id < 1)) {
+      return setErroWa('Selecione ao menos um contato elegível para o disparo.');
+    }
+    if (!window.confirm(`Simular o disparo dos ${contatos.length} item(ns) selecionado(s) com o modelo padrão? Nenhuma mensagem real será enviada.`)) return;
+    const payload = { contatos, dias_min: Number(diasMin), dias_max: Number(diasMax) };
+    const selecao = JSON.stringify(payload);
+    disparando.current = true;
+    setAcaoEmCurso('disparar');
+    try {
+      if (!lote.current || lote.current.selecao !== selecao) {
+        lote.current = { selecao, chave: crypto.randomUUID() };
+      }
+      const dados = await enviar('/whatsapp/disparos/selecionados', { ...payload, idempotencia: lote.current.chave });
+      setSucessoWa(`Resultado do lote: ${dados.simuladas} simulado(s), ${dados.inelegiveis} inelegível(is), ${dados.ignoradas_duplicados} duplicado(s) e ${dados.falhas} falha(s). Nenhuma mensagem real foi enviada.`);
+      setSelecionados([]);
+      await carregarFila();
+    } catch (e) {
+      setErroWa(e instanceof Error ? e.message : 'Não foi possível concluir a simulação. Tente novamente com a mesma seleção.');
+    } finally {
+      disparando.current = false;
       setAcaoEmCurso('');
     }
   }
@@ -533,6 +569,11 @@ function PaginaCampanhas() {
 
       <div className="panel">
         <h2>Público elegível{buscouElegiveis ? ` (${selecionados.length} de ${elegiveis.length} selecionado(s))` : ''}</h2>
+        {elegiveis.length > 0 && (
+          <button className="primary" type="button" disabled={!!acaoEmCurso || !selecionados.length} onClick={dispararSelecionados}>
+            {acaoEmCurso === 'disparar' ? 'Simulando…' : `Disparar selecionados (${selecionados.length}) · Simulação`}
+          </button>
+        )}
         {!buscouElegiveis && (
           <p className="empty">Defina o período acima e clique em “Ver público elegível”. Só aparecem clientes com opt-in.</p>
         )}
@@ -546,6 +587,7 @@ function PaginaCampanhas() {
                     <input
                       type="checkbox"
                       aria-label="Selecionar todos"
+                      disabled={!!acaoEmCurso}
                       checked={todosSelecionados}
                       onChange={(e) =>
                         setSelecionados(e.target.checked ? elegiveis.map((item, indice) => idElegivel(item, indice)) : [])
@@ -564,7 +606,8 @@ function PaginaCampanhas() {
                       <td>
                         <input
                           type="checkbox"
-                          aria-label={`Selecionar ${nomeCliente(item)}`}
+                          aria-label={`Selecionar ${nomeCliente(item)} · ${modeloMoto(item)}`}
+                          disabled={!!acaoEmCurso}
                           checked={selecionados.includes(id)}
                           onChange={(e) =>
                             setSelecionados((atuais) =>

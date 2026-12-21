@@ -1,3 +1,6 @@
+from sqlalchemy.exc import IntegrityError
+from app.models.base import LoteDisparoWhatsApp
+from app.schemas.crm import WhatsAppDisparoSelecionados
 import hashlib
 import hmac
 import json
@@ -269,7 +272,8 @@ def _validar_janela(dias_min: int, dias_max: int) -> None:
 @router.get("/whatsapp/status")
 def whatsapp_status():
     cfg = settings()
-    pode_real = whatsapp_service.pode_enviar_real(cfg)
+    motivos = whatsapp_service.motivos_bloqueio(cfg)
+    motivos.append("Operação real bloqueada até autenticação e permissões por unidade")
     return {
         "enabled": cfg.whatsapp_enabled,
         "configurado": bool(cfg.whatsapp_access_token and cfg.whatsapp_phone_number_id),
@@ -278,9 +282,9 @@ def whatsapp_status():
         "tem_business_account_id": bool(cfg.whatsapp_business_account_id),
         "tem_verify_token": bool(cfg.whatsapp_verify_token),
         "disparos_ativos": cfg.crm_disparos_ativos,
-        "pode_enviar_real": pode_real,
-        "modo_simulacao": not pode_real,
-        "motivos_bloqueio": whatsapp_service.motivos_bloqueio(cfg),
+        "pode_enviar_real": False,
+        "modo_simulacao": True,
+        "motivos_bloqueio": motivos,
         "template_lembrete": cfg.whatsapp_template_lembrete,
         "template_language": cfg.whatsapp_template_language,
         "api_version": cfg.whatsapp_api_version,
@@ -343,15 +347,61 @@ def whatsapp_lembretes_criar(payload: WhatsAppLembretesCriar, db: Session = Depe
     for m in criadas:
         db.refresh(m)
     return {"criadas": len(criadas), "ignoradas_duplicados": ignorados,
-            "elegiveis": len(itens), "modo_simulacao": not whatsapp_service.pode_enviar_real(),
+            "elegiveis": len(itens), "modo_simulacao": True,
             "itens": [_mensagem_whatsapp_dict(m) for m in criadas]}
+
+
+@router.post("/whatsapp/disparos/selecionados", status_code=201)
+def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Session = Depends(get_db)):
+    """Enfileira e simula apenas o lote explícito; nunca processa a fila global."""
+    _validar_janela(payload.dias_min, payload.dias_max)
+    contatos = sorted({(c.cliente_id, c.motocicleta_id or 0) for c in payload.contatos})
+    selecao = json.dumps([payload.dias_min, payload.dias_max, contatos])
+    chave = str(payload.idempotencia)
+    lote = LoteDisparoWhatsApp(idempotencia=chave, selecao=selecao, resultado="{}")
+    db.add(lote)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        anterior = db.get(LoteDisparoWhatsApp, chave)
+        if anterior is None:
+            raise
+        if anterior.selecao != selecao:
+            raise HTTPException(409, "Esta chave de disparo já pertence a outra seleção")
+        return json.loads(anterior.resultado)
+
+    pares = {(c, m or None) for c, m in contatos}
+    itens = whatsapp_service.listar_elegiveis(
+        db, dias_min=payload.dias_min, dias_max=payload.dias_max,
+        cliente_ids=sorted({c for c, _ in contatos}), limite=len(contatos), selecao=pares,
+    )
+    criadas, duplicadas = whatsapp_service.criar_fila(db, itens)
+    # Sem integração com uma sessão autorizada por unidade, este botão nunca
+    # envia para a Meta. Não remover esta trava só por configurar credenciais.
+    simulado = settings().model_copy(update={"whatsapp_modo_simulacao": True})
+    for mensagem in criadas:
+        whatsapp_service.enviar(db, mensagem, cfg=simulado)
+    resultado = {
+        "modo_simulacao": True, "selecionadas": len(pares),
+        "simuladas": sum(m.status == "SIMULADA" for m in criadas),
+        "falhas": sum(m.status == "FALHA" for m in criadas),
+        "ignoradas_duplicados": duplicadas, "inelegiveis": len(pares) - len(itens),
+    }
+    lote.resultado = json.dumps(resultado)
+    db.add(LogAuditoria(acao="WHATSAPP_DISPARO_SELECIONADOS_SIMULADO",
+                        entidade="mensagens_whatsapp", entidade_id=chave,
+                        detalhe=lote.resultado))
+    db.commit()
+    return resultado
 
 
 @router.post("/whatsapp/fila/processar")
 def whatsapp_fila_processar(payload: WhatsAppProcessarRequest | None = None,
                             db: Session = Depends(get_db)):
     """Processa AGENDADA vencidas: SIMULADA sem credenciais/disparo ativo."""
-    resumo = whatsapp_service.processar_fila(db, limite=(payload.limite if payload else 100))
+    simulado = settings().model_copy(update={"whatsapp_modo_simulacao": True})
+    resumo = whatsapp_service.processar_fila(db, limite=(payload.limite if payload else 100), cfg=simulado)
     db.add(LogAuditoria(acao="WHATSAPP_FILA_PROCESSAR", entidade="mensagens_whatsapp",
                         entidade_id="lote", detalhe=str(resumo)))
     db.commit()

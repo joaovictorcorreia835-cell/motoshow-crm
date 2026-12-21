@@ -138,6 +138,7 @@ def listar_elegiveis(
     cliente_ids: list[int] | None = None,
     agora: datetime | None = None,
     apenas_preview: bool = False,
+    selecao: set[tuple[int, int | None]] | None = None,
 ) -> list[dict]:
     """Clientes elegíveis ao lembrete, com preview da mensagem.
 
@@ -180,9 +181,6 @@ def listar_elegiveis(
     motos = {m.id: m for m in db.scalars(
         select(Motocicleta).where(Motocicleta.cliente_id.in_(clientes.keys()))
     ).all()}
-    primeira_moto: dict[int, Motocicleta] = {}
-    for m in motos.values():
-        primeira_moto.setdefault(m.cliente_id, m)
 
     itens: list[dict] = []
     for (cliente_id, moto_id), passagem in ultimas.items():
@@ -198,7 +196,11 @@ def listar_elegiveis(
         dias = (agora - data_ultima).days
         if not (dias_min <= dias < dias_max):
             continue
-        moto = motos.get(moto_id) if moto_id else primeira_moto.get(cliente_id)
+        moto = motos.get(moto_id) if moto_id else None
+        if selecao is not None:
+            # Não adivinhar a moto de uma passagem sem chassi/vínculo.
+            if (cliente_id, moto.id if moto else None) not in selecao:
+                continue
         variaveis = montar_variaveis(cliente, moto, passagem)
         itens.append({
             "cliente_id": cliente.id,
@@ -279,6 +281,8 @@ def criar_fila(
 def motivos_bloqueio(cfg: Settings | None = None) -> list[str]:
     cfg = cfg or settings()
     motivos = []
+    if cfg.whatsapp_modo_simulacao:
+        motivos.append("WHATSAPP_MODO_SIMULACAO ligado")
     if not cfg.whatsapp_enabled:
         motivos.append("WHATSAPP_ENABLED desligado")
     if not cfg.whatsapp_access_token:
