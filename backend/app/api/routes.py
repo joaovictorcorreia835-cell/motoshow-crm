@@ -242,8 +242,10 @@ def importar_lote(payload: ImportacaoLote, db: Session = Depends(get_db)):
 
 
 # ------------------------------------------------------------------ WhatsApp
-# Padrão: desligado/simulado. Envio real exige WHATSAPP_ENABLED=true +
+# Padrão: desligado/simulado. O envio real é governado pelas flags:
+# WHATSAPP_ENABLED=true + WHATSAPP_MODO_SIMULACAO=false +
 # WHATSAPP_ACCESS_TOKEN + WHATSAPP_PHONE_NUMBER_ID + CRM_DISPAROS_ATIVOS=true.
+# Sem todas elas, o serviço marca a mensagem SIMULADA e nada sai.
 # Nenhum endpoint abaixo expõe token/segredo (só booleanos de presença).
 
 def _mensagem_whatsapp_dict(m: MensagemWhatsApp) -> dict:
@@ -273,7 +275,6 @@ def _validar_janela(dias_min: int, dias_max: int) -> None:
 def whatsapp_status():
     cfg = settings()
     motivos = whatsapp_service.motivos_bloqueio(cfg)
-    motivos.append("Operação real bloqueada até autenticação e permissões por unidade")
     return {
         "enabled": cfg.whatsapp_enabled,
         "configurado": bool(cfg.whatsapp_access_token and cfg.whatsapp_phone_number_id),
@@ -282,8 +283,8 @@ def whatsapp_status():
         "tem_business_account_id": bool(cfg.whatsapp_business_account_id),
         "tem_verify_token": bool(cfg.whatsapp_verify_token),
         "disparos_ativos": cfg.crm_disparos_ativos,
-        "pode_enviar_real": False,
-        "modo_simulacao": True,
+        "pode_enviar_real": whatsapp_service.pode_enviar_real(cfg),
+        "modo_simulacao": cfg.whatsapp_modo_simulacao,
         "motivos_bloqueio": motivos,
         "template_lembrete": cfg.whatsapp_template_lembrete,
         "template_language": cfg.whatsapp_template_language,
@@ -347,13 +348,18 @@ def whatsapp_lembretes_criar(payload: WhatsAppLembretesCriar, db: Session = Depe
     for m in criadas:
         db.refresh(m)
     return {"criadas": len(criadas), "ignoradas_duplicados": ignorados,
-            "elegiveis": len(itens), "modo_simulacao": True,
+            "elegiveis": len(itens),
+            "modo_simulacao": not whatsapp_service.pode_enviar_real(settings()),
             "itens": [_mensagem_whatsapp_dict(m) for m in criadas]}
 
 
 @router.post("/whatsapp/disparos/selecionados", status_code=201)
 def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Session = Depends(get_db)):
-    """Enfileira e simula apenas o lote explícito; nunca processa a fila global."""
+    """Enfileira e processa apenas o lote explícito; nunca a fila global.
+
+    O envio real é governado pelas flags da configuração (ver
+    motivos_bloqueio no serviço): sem todas elas, o lote é só simulado.
+    """
     _validar_janela(payload.dias_min, payload.dias_max)
     contatos = sorted({(c.cliente_id, c.motocicleta_id or 0) for c in payload.contatos})
     selecao = json.dumps([payload.dias_min, payload.dias_max, contatos])
@@ -377,19 +383,19 @@ def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Ses
         cliente_ids=sorted({c for c, _ in contatos}), limite=len(contatos), selecao=pares,
     )
     criadas, duplicadas = whatsapp_service.criar_fila(db, itens)
-    # Sem integração com uma sessão autorizada por unidade, este botão nunca
-    # envia para a Meta. Não remover esta trava só por configurar credenciais.
-    simulado = settings().model_copy(update={"whatsapp_modo_simulacao": True})
+    cfg = settings()
     for mensagem in criadas:
-        whatsapp_service.enviar(db, mensagem, cfg=simulado)
+        whatsapp_service.enviar(db, mensagem, cfg=cfg)
     resultado = {
-        "modo_simulacao": True, "selecionadas": len(pares),
+        "modo_simulacao": not whatsapp_service.pode_enviar_real(cfg),
+        "selecionadas": len(pares),
         "simuladas": sum(m.status == "SIMULADA" for m in criadas),
+        "enviadas": sum(m.status == "ENVIADA" for m in criadas),
         "falhas": sum(m.status == "FALHA" for m in criadas),
         "ignoradas_duplicados": duplicadas, "inelegiveis": len(pares) - len(itens),
     }
     lote.resultado = json.dumps(resultado)
-    db.add(LogAuditoria(acao="WHATSAPP_DISPARO_SELECIONADOS_SIMULADO",
+    db.add(LogAuditoria(acao="WHATSAPP_DISPARO_SELECIONADOS",
                         entidade="mensagens_whatsapp", entidade_id=chave,
                         detalhe=lote.resultado))
     db.commit()
@@ -399,9 +405,9 @@ def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Ses
 @router.post("/whatsapp/fila/processar")
 def whatsapp_fila_processar(payload: WhatsAppProcessarRequest | None = None,
                             db: Session = Depends(get_db)):
-    """Processa AGENDADA vencidas: SIMULADA sem credenciais/disparo ativo."""
-    simulado = settings().model_copy(update={"whatsapp_modo_simulacao": True})
-    resumo = whatsapp_service.processar_fila(db, limite=(payload.limite if payload else 100), cfg=simulado)
+    """Processa AGENDADA vencidas com a configuração real: sem todas as
+    flags do envio real, o serviço apenas simula (nada sai)."""
+    resumo = whatsapp_service.processar_fila(db, limite=(payload.limite if payload else 100), cfg=settings())
     db.add(LogAuditoria(acao="WHATSAPP_FILA_PROCESSAR", entidade="mensagens_whatsapp",
                         entidade_id="lote", detalhe=str(resumo)))
     db.commit()

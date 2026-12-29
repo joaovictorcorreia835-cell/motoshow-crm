@@ -9,8 +9,10 @@ services:
         value: development
       - key: CRM_DISPAROS_ATIVOS
         value: "false"
+        sync: false
       - key: WHATSAPP_MODO_SIMULACAO
         value: "true"
+        sync: false
       - key: IA_RESPOSTAS_AUTOMATICAS
         value: "false"
       - key: DATABASE_URL

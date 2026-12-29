@@ -5,6 +5,7 @@ forem verdadeiras ao mesmo tempo:
   1. WHATSAPP_ENABLED=true
   2. WHATSAPP_ACCESS_TOKEN e WHATSAPP_PHONE_NUMBER_ID presentes
   3. CRM_DISPAROS_ATIVOS=true
+  4. WHATSAPP_MODO_SIMULACAO=false
 Sem qualquer uma delas a mensagem é marcada SIMULADA e nada sai da máquina.
 Além disso, no momento do envio o cliente precisa continuar com opt-in,
 sem opt-out e com telefone BR válido; caso contrário vira FALHA.
@@ -72,16 +73,17 @@ def normalizar_telefone_br(telefone: str | None) -> str | None:
 def escolher_telefone(cliente: Cliente) -> tuple[str | None, str | None, str | None]:
     """(destino, origem, alternativo) normalizados.
 
-    Destino = telefone principal válido; se inválido/ausente, usa o segundo
-    contato (telefone2) como alternativa para chamamento. Alternativo é o
-    outro número válido distinto do destino, quando existir.
+    Regra do chamamento: o número real do cliente é o SEGUNDO contato.
+    Destino = telefone2 válido; se inválido/ausente, usa o telefone
+    principal. Alternativo é o outro número válido distinto do destino,
+    quando existir.
     """
     principal = normalizar_telefone_br(cliente.telefone)
     segundo = normalizar_telefone_br(getattr(cliente, "telefone2", None))
-    if principal:
-        return principal, "principal", (segundo if segundo != principal else None)
     if segundo:
-        return segundo, "telefone2", None
+        return segundo, "telefone2", (principal if principal != segundo else None)
+    if principal:
+        return principal, "principal", None
     return None, None, None
 
 
@@ -143,8 +145,9 @@ def listar_elegiveis(
     """Clientes elegíveis ao lembrete, com preview da mensagem.
 
     Regra: última passagem por cliente/moto há >= dias_min e < dias_max dias
-    (padrão 150..400), telefone BR válido (principal ou, se inválido/ausente,
-    o segundo contato telefone2), whatsapp_opt_in=True e sem opt-out.
+    (padrão 150..400), telefone BR válido (telefone2 primeiro — é o número
+    real do cliente no chamamento —; principal só se o telefone2 for
+    inválido/ausente), whatsapp_opt_in=True e sem opt-out.
     Ordena do mais atrasado para o menos atrasado.
 
     apenas_preview=True (só para a tela de preview, nada é enviado nem

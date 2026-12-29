@@ -47,18 +47,33 @@ def test_disparo_preserva_fila_alheia_revalida_e_evita_repeticao(monkeypatch):
         primeiro = post(client, "/whatsapp/disparos/selecionados", **body)
         replay = post(client, "/whatsapp/disparos/selecionados", **body)
         assert primeiro == replay == {
-            "modo_simulacao": True, "selecionadas": 2, "simuladas": 1, "falhas": 0,
-            "ignoradas_duplicados": 0, "inelegiveis": 1,
+            "modo_simulacao": False, "selecionadas": 2, "simuladas": 0, "enviadas": 1,
+            "falhas": 0, "ignoradas_duplicados": 0, "inelegiveis": 1,
         }
         fila = client.get("/api/v1/whatsapp/fila").json()["itens"]
         assert {(m["motocicleta_id"], m["status"]) for m in fila} == {
-            (alvo["motocicleta_id"], "SIMULADA"), (alheio["motocicleta_id"], "AGENDADA"),
+            (alvo["motocicleta_id"], "ENVIADA"), (alheio["motocicleta_id"], "AGENDADA"),
         }
         body["contatos"] = [outro_modelo]
         assert client.post("/api/v1/whatsapp/disparos/selecionados", json=body).status_code == 409
-        assert client.get("/api/v1/whatsapp/status").json()["pode_enviar_real"] is False
-        post(client, "/whatsapp/fila/processar")
+        assert client.get("/api/v1/whatsapp/status").json()["pode_enviar_real"] is True
+        resumo = post(client, "/whatsapp/fila/processar")
+        assert resumo["modo_simulacao"] is False and resumo["enviadas"] == 1
+        assert len(chamadas) == 2
+
+
+def test_disparo_sem_flags_permanece_simulado(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(whatsapp, "_chamar_meta", lambda *args: chamadas.append(args))
+    with TestClient(app) as client:
+        a = contato(client, "7")
+        alvo = moto(client, a, "TESTE000000000007")
+        body = dict(idempotencia=str(uuid4()), contatos=[alvo])
+        resultado = post(client, "/whatsapp/disparos/selecionados", **body)
+        assert resultado["modo_simulacao"] is True
+        assert resultado["simuladas"] == 1 and resultado["enviadas"] == 0
         assert not chamadas
+        assert client.get("/api/v1/whatsapp/status").json()["pode_enviar_real"] is False
 
 
 def test_disparo_recusa_selecao_vazia():
@@ -66,6 +81,18 @@ def test_disparo_recusa_selecao_vazia():
         resp = client.post("/api/v1/whatsapp/disparos/selecionados",
                            json={"idempotencia": str(uuid4()), "contatos": []})
         assert resp.status_code == 422
+
+
+def test_escolher_telefone_prioriza_telefone2():
+    from app.models.base import Cliente
+    ambos = Cliente(nome="A", telefone="(94) 98888-1111", telefone2="(94) 97777-2222")
+    destino, origem, alternativo = whatsapp.escolher_telefone(ambos)
+    assert (destino, origem) == ("5594977772222", "telefone2")
+    assert alternativo == "5594988881111"
+    so_principal = Cliente(nome="B", telefone="(94) 98888-1111", telefone2="123")
+    assert whatsapp.escolher_telefone(so_principal) == ("5594988881111", "principal", None)
+    so_segundo = Cliente(nome="C", telefone=None, telefone2="(94) 97777-2222")
+    assert whatsapp.escolher_telefone(so_segundo) == ("5594977772222", "telefone2", None)
 
 
 def test_simulacao_explicita_e_payload_meta():
