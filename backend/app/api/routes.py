@@ -373,6 +373,22 @@ def whatsapp_lembretes_criar(payload: WhatsAppLembretesCriar, db: Session = Depe
             "itens": [_mensagem_whatsapp_dict(m) for m in criadas]}
 
 
+def _moto_da_passagem_mais_recente(db: Session, cliente_id: int) -> int | None:
+    """Moto da passagem mais recente do cliente (data_passagem, com
+    criado_em de reserva; id desempata). Usada para resolver o contato do
+    disparo selecionado que veio só com cliente_id: quem seleciona o
+    cliente quer disparar pra ele, pela moto da última passagem dele.
+    Sem passagem alguma, devolve None (o par segue (cliente, None))."""
+    passagens = db.scalars(
+        select(Passagem).where(Passagem.cliente_id == cliente_id)
+    ).all()
+    if not passagens:
+        return None
+    recente = max(passagens,
+                  key=lambda p: (p.data_passagem or p.criado_em, p.id))
+    return recente.motocicleta_id
+
+
 @router.post("/whatsapp/disparos/selecionados", status_code=201)
 def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Session = Depends(get_db)):
     """Enfileira e processa apenas o lote explícito; nunca a fila global.
@@ -398,7 +414,17 @@ def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Ses
             raise HTTPException(409, "Esta chave de disparo já pertence a outra seleção")
         return json.loads(anterior.resultado)
 
-    pares = {(c, m or None) for c, m in contatos}
+    pares = set()
+    for c, m in contatos:
+        if m:
+            # Contato com moto explícita: par exato, como sempre.
+            pares.add((c, m))
+        else:
+            # Contato só com cliente_id: resolve a moto da passagem mais
+            # recente do cliente — UM par por cliente nesse caminho. Sem
+            # passagem alguma, mantém (cliente, None), que segue
+            # inelegível na elegibilidade (não há passagem na janela).
+            pares.add((c, _moto_da_passagem_mais_recente(db, c)))
     itens = whatsapp_service.listar_elegiveis(
         db, dias_min=payload.dias_min, dias_max=payload.dias_max,
         cliente_ids=sorted({c for c, _ in contatos}), limite=len(contatos), selecao=pares,
