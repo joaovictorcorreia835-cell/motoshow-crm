@@ -145,3 +145,27 @@ class LoteDisparoWhatsApp(Timestamped):
     idempotencia: Mapped[str] = mapped_column(String(36), primary_key=True)
     selecao: Mapped[str] = mapped_column(Text, nullable=False)
     resultado: Mapped[str] = mapped_column(Text, nullable=False)
+
+class RespostaWhatsApp(Timestamped):
+    """Resposta de cliente recebida pelo webhook do WhatsApp (Meta).
+
+    Gravada a partir dos eventos `messages` do webhook POST
+    /webhooks/whatsapp (ver app/services/respostas_whatsapp.py).
+    `provider_message_id` é o wamid da resposta, UNIQUE: a Meta reenvia
+    eventos e a gravação é idempotente (wamid repetido não duplica).
+    `tipo`: text | button | interactive | outro (texto vazio nos tipos
+    sem texto, ex.: imagem/áudio). `opt_out` marca a resposta "SAIR":
+    ao salvá-la, o cliente vinculado teve whatsapp_opt_in=False e
+    whatsapp_opt_out_em preenchidos (mesma convenção do endpoint manual
+    POST /clientes/{id}/whatsapp-optout), com LogAuditoria WHATSAPP_OPTOUT.
+    """
+    __tablename__ = "respostas_whatsapp"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int | None] = mapped_column(ForeignKey("clientes.id"), index=True)
+    mensagem_whatsapp_id: Mapped[int | None] = mapped_column(ForeignKey("mensagens_whatsapp.id"), index=True)
+    telefone: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    texto: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tipo: Mapped[str] = mapped_column(String(30), default="outro", nullable=False)
+    provider_message_id: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
+    recebida_em: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    opt_out: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

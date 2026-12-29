@@ -214,6 +214,8 @@ function PaginaCampanhas() {
   const [campanhasSalvas, setCampanhasSalvas] = useState<any[]>([]);
   const [metricas, setMetricas] = useState<any>(null);
   const [metricasIndisponivel, setMetricasIndisponivel] = useState(false);
+  const [respostas, setRespostas] = useState<any[] | null>(null);
+  const [respostasIndisponivel, setRespostasIndisponivel] = useState(false);
   const [acaoEmCurso, setAcaoEmCurso] = useState('');
   const [erroWa, setErroWa] = useState('');
   const [avisoWa, setAvisoWa] = useState('');
@@ -285,11 +287,26 @@ function PaginaCampanhas() {
     }
   }
 
+  async function carregarRespostas() {
+    try {
+      const dados = await buscar('/whatsapp/respostas');
+      setRespostas(listaDe(dados, ['itens', 'respostas', 'items']));
+      setRespostasIndisponivel(false);
+    } catch (e) {
+      setRespostas(null);
+      setRespostasIndisponivel(true);
+      if (!endpointIndisponivel(e)) {
+        setAvisoWa('Não foi possível carregar as respostas dos clientes agora. Tente atualizar a página em instantes.');
+      }
+    }
+  }
+
   useEffect(() => {
     carregarStatus();
     carregarFila();
     carregarCampanhasSalvas();
     carregarMetricas();
+    carregarRespostas();
   }, []);
 
   function inserirVariavel(variavel: string) {
@@ -477,6 +494,7 @@ function PaginaCampanhas() {
       await carregarFila();
       await carregarStatus();
       await carregarMetricas();
+      await carregarRespostas();
     } catch (e) {
       if (endpointIndisponivel(e)) {
         setAvisoWa('O processamento da fila ainda não está disponível neste deploy (endpoint /whatsapp/fila/processar pendente). Nada foi enviado.');
@@ -800,6 +818,43 @@ function PaginaCampanhas() {
           />
         ) : (
           <p className="empty">Série mensal indisponível até o endpoint de métricas responder.</p>
+        )}
+      </div>
+
+      <div className="panel">
+        <div className="wa-fila-cabecalho">
+          <h2>Respostas dos clientes</h2>
+          <div className="wa-acoes">
+            <button className="secondary" type="button" disabled={!!acaoEmCurso} onClick={() => { limparMensagens(); carregarRespostas(); }}>
+              Atualizar
+            </button>
+          </div>
+        </div>
+        <p className="notice">
+          O que os clientes responderam aos lembretes, da mais recente para a mais antiga. Quem responde
+          <b> SAIR</b> sai do público na hora (opt-out automático) e aparece marcado na lista.
+        </p>
+        {respostasIndisponivel && !respostas && (
+          <p className="empty">As respostas ainda não estão disponíveis neste deploy (endpoint /whatsapp/respostas pendente). Assim que o backend for atualizado, as respostas dos clientes aparecem aqui.</p>
+        )}
+        {!respostas && !respostasIndisponivel && <p className="empty">Carregando respostas…</p>}
+        {respostas && respostas.length === 0 && (
+          <p className="empty">Nenhuma resposta recebida ainda. Quando um cliente responder a um lembrete, a resposta aparece aqui.</p>
+        )}
+        {respostas && respostas.length > 0 && (
+          <Tabela
+            colunas={['Data/hora', 'Cliente', 'Telefone', 'Resposta']}
+            linhas={respostas.map((item: any) => [
+              dataHora(campo(item, ['recebida_em', 'criado_em'])),
+              nomeCliente(item),
+              telefoneCliente(item),
+              item?.opt_out ? (
+                <span><span className="badge badge-falha">SAIR — opt-out</span> {texto(item.texto)}</span>
+              ) : (
+                texto(campo(item, ['texto', 'mensagem', 'resposta']) ?? (item.tipo && item.tipo !== 'text' ? `(${item.tipo})` : ''))
+              ),
+            ])}
+          />
         )}
       </div>
 

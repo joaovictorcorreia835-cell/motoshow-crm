@@ -19,6 +19,7 @@ from app.schemas.crm import AgendamentoCriar, CampanhaCriar, ClienteCriar, Impor
 from app.core.security import hash_password, verify_password
 from app.services import whatsapp as whatsapp_service
 from app.services import metricas_retorno as metricas_service
+from app.services import respostas_whatsapp as respostas_service
 
 logger = logging.getLogger(__name__)
 
@@ -445,6 +446,16 @@ def whatsapp_fila(status: str | None = None, limite: int = 100, db: Session = De
     return {"total": len(mensagens), "itens": [_mensagem_whatsapp_dict(m) for m in mensagens]}
 
 
+@router.get("/whatsapp/respostas")
+def whatsapp_respostas(limite: int = 100, db: Session = Depends(get_db)):
+    """Respostas de clientes recebidas pelo webhook do WhatsApp, da
+    mais nova para a mais antiga (painel "Respostas dos clientes").
+    Somente leitura — gravação e regras em
+    app/services/respostas_whatsapp.py."""
+    itens = respostas_service.listar_respostas(db, limite=limite)
+    return {"total": len(itens), "itens": itens}
+
+
 @router.post("/clientes/{cliente_id}/whatsapp-optin")
 def cliente_whatsapp_optin(cliente_id: int, payload: WhatsAppOptInRequest | None = None,
                            db: Session = Depends(get_db)):
@@ -505,7 +516,10 @@ async def whatsapp_webhook_eventos(request: Request, db: Session = Depends(get_d
     """Stub seguro de eventos: atualiza status só de provider_message_id
     conhecido, sem regredir status (LIDA não volta p/ ENTREGUE etc.).
     Se WHATSAPP_APP_SECRET estiver definido, exige X-Hub-Signature-256 válida.
-    Mensagens recebidas são apenas registradas em log (sem resposta automática).
+    Mensagens recebidas são SALVAS como RespostaWhatsApp (sem resposta
+    automática) — ver app/services/respostas_whatsapp.py: vínculo com o
+    cliente pelo telefone (telefone2 primeiro), vínculo com a mensagem
+    respondida e opt-out automático quando a resposta é "SAIR".
     """
     corpo = await request.body()
     cfg = settings()
@@ -524,7 +538,7 @@ async def whatsapp_webhook_eventos(request: Request, db: Session = Depends(get_d
     mapa_status = {"sent": "ENVIADA", "delivered": "ENTREGUE", "read": "LIDA", "failed": "FALHA"}
     ordem = {"RASCUNHO": 0, "AGENDADA": 1, "SIMULADA": 1, "FALHA": 2,
              "ENVIADA": 3, "ENTREGUE": 4, "LIDA": 5}
-    atualizadas = recebidas = 0
+    atualizadas = recebidas = salvas = 0
     for entry in dados.get("entry") or []:
         for change in entry.get("changes") or []:
             valor = change.get("value") or {}
@@ -545,10 +559,19 @@ async def whatsapp_webhook_eventos(request: Request, db: Session = Depends(get_d
                     atualizadas += 1
             for recebida in valor.get("messages") or []:
                 recebidas += 1
-                # Sem confiar no conteúdo nem responder: só registra o fato.
+                # Salva a resposta (idempotente por wamid); o conteúdo só
+                # é usado para vincular/opt-out, nunca respondido sozinho.
+                try:
+                    if respostas_service.salvar_resposta(db, recebida) is not None:
+                        salvas += 1
+                except Exception:  # um evento ruim não derruba o webhook
+                    logger.warning("Webhook WhatsApp: falha ao salvar resposta",
+                                   exc_info=True)
                 logger.info("Webhook WhatsApp: mensagem recebida type=%s",
                             recebida.get("type"))
-    if atualizadas:
+    if atualizadas or salvas:
         db.commit()
-    logger.info("Webhook WhatsApp: atualizadas=%s recebidas=%s", atualizadas, recebidas)
-    return {"status": "ok", "atualizadas": atualizadas, "recebidas": recebidas}
+    logger.info("Webhook WhatsApp: atualizadas=%s recebidas=%s salvas=%s",
+                atualizadas, recebidas, salvas)
+    return {"status": "ok", "atualizadas": atualizadas, "recebidas": recebidas,
+            "respostas_salvas": salvas}
