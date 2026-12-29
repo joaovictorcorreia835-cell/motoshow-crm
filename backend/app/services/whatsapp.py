@@ -9,6 +9,11 @@ forem verdadeiras ao mesmo tempo:
 Sem qualquer uma delas a mensagem é marcada SIMULADA e nada sai da máquina.
 Além disso, no momento do envio o cliente precisa continuar com opt-in,
 sem opt-out e com telefone BR válido; caso contrário vira FALHA.
+Única exceção, explícita e auditável: o lote de disparo selecionado com
+`ignorar_opt_in=true` (decisão do dono da loja para a base própria) —
+as mensagens desse lote carregam o marcador "sem_opt_in" nas variáveis,
+o opt-in do cliente NÃO é alterado, o lote gera LogAuditoria
+WHATSAPP_DISPARO_SEM_OPT_IN e o opt-out continua bloqueando sempre.
 
 httpx consta no requirements.txt, mas é importado tardiamente (com fallback
 para urllib) para o modo simulado funcionar mesmo sem a dependência.
@@ -144,6 +149,7 @@ def listar_elegiveis(
     agora: datetime | None = None,
     apenas_preview: bool = False,
     selecao: set[tuple[int, int | None]] | None = None,
+    ignorar_opt_in: bool = False,
 ) -> list[dict]:
     """Clientes elegíveis ao lembrete, com preview da mensagem.
 
@@ -158,11 +164,18 @@ def listar_elegiveis(
     opt-in mas tem telefone2 válido, marcado com opt_in=False e
     pode_enviar=False, para o chamamento futuro considerar o 2º contato.
     criar_fila/enviar continuam exigindo opt-in.
+
+    ignorar_opt_in=True (só o disparo selecionado explícito): ignora
+    SOMENTE a exigência de opt-in. Telefone válido, janela de dias e
+    opt-out (whatsapp_opt_out_em preenchido) continuam obrigatórios —
+    quem pediu pra sair nunca entra. Os itens de quem não tem opt-in
+    saem marcados com sem_opt_in=True e pode_enviar=True; o opt-in do
+    cliente NÃO é alterado em nenhum momento.
     """
     agora = agora or datetime.utcnow()
     limite = max(1, min(int(limite or 100), 500))
     consulta = select(Cliente).where(Cliente.whatsapp_opt_out_em.is_(None))
-    if not apenas_preview:
+    if not apenas_preview and not ignorar_opt_in:
         consulta = consulta.where(Cliente.whatsapp_opt_in.is_(True))
     if cliente_ids:
         consulta = consulta.where(Cliente.id.in_(cliente_ids))
@@ -194,7 +207,7 @@ def listar_elegiveis(
         telefone, telefone_origem, telefone_alternativo = escolher_telefone(cliente)
         if not telefone:
             continue
-        if not cliente.whatsapp_opt_in:
+        if not cliente.whatsapp_opt_in and not ignorar_opt_in:
             # Sem opt-in só aparece no preview e apenas via segundo contato.
             if not apenas_preview or telefone_origem != "telefone2":
                 continue
@@ -217,7 +230,8 @@ def listar_elegiveis(
             "telefone_principal": cliente.telefone,
             "telefone2": getattr(cliente, "telefone2", None),
             "opt_in": bool(cliente.whatsapp_opt_in),
-            "pode_enviar": bool(cliente.whatsapp_opt_in),
+            "sem_opt_in": not cliente.whatsapp_opt_in,
+            "pode_enviar": bool(cliente.whatsapp_opt_in) or ignorar_opt_in,
             "motocicleta_id": moto.id if moto else None,
             "modelo": variaveis["modelo"],
             "ultima_passagem": data_ultima.isoformat(),
@@ -240,9 +254,17 @@ def criar_fila(
     agendada_para: datetime | None = None,
     campanha_id: int | None = None,
     template: str | None = None,
+    permitir_sem_opt_in: bool = False,
 ) -> tuple[list[MensagemWhatsApp], int]:
     """Cria mensagens na fila, pulando quem já tem RASCUNHO/AGENDADA pendente
-    para o mesmo template. Não faz commit (quem chama decide)."""
+    para o mesmo template. Não faz commit (quem chama decide).
+
+    permitir_sem_opt_in=True (só o lote explícito com ignorar_opt_in):
+    itens sem opt-in entram na fila e a mensagem nasce com o marcador
+    "sem_opt_in": true dentro do JSON de variáveis — é esse marcador que
+    autoriza enviar()/processar_fila() a não re-bloquearem a mensagem.
+    O opt-in do cliente não é tocado. Sem o parâmetro, item sem opt-in
+    continua sendo pulado (comportamento de sempre)."""
     if status not in {"RASCUNHO", "AGENDADA"}:
         raise ValueError("status inicial deve ser RASCUNHO ou AGENDADA")
     template = template or settings().whatsapp_template_lembrete
@@ -258,20 +280,26 @@ def criar_fila(
     criadas: list[MensagemWhatsApp] = []
     ignoradas = 0
     for item in elegiveis:
-        if item.get("opt_in") is False:
+        if item.get("opt_in") is False and not permitir_sem_opt_in:
             # Preview sem opt-in (via telefone2) nunca vira fila/envio.
             ignoradas += 1
             continue
         if (item["cliente_id"], template) in pendentes:
             ignoradas += 1
             continue
+        variaveis = dict(item["variaveis"])
+        if permitir_sem_opt_in and item.get("sem_opt_in"):
+            # Marcador de origem do lote, sem migration: viaja no JSON de
+            # variáveis (as chaves do template são só nome/modelo; a chave
+            # extra é ignorada no payload da Meta e fica auditável na fila).
+            variaveis["sem_opt_in"] = True
         mensagem = MensagemWhatsApp(
             cliente_id=item["cliente_id"],
             campanha_id=campanha_id,
             motocicleta_id=item.get("motocicleta_id"),
             template=template,
             telefone_destino=item["telefone_destino"],
-            variaveis=json.dumps(item["variaveis"], ensure_ascii=False),
+            variaveis=json.dumps(variaveis, ensure_ascii=False),
             mensagem_preview=item["mensagem_preview"],
             status=status,
             agendada_para=agendada_para if status == "AGENDADA" else None,
@@ -369,16 +397,34 @@ def _chamar_meta(cfg: Settings, mensagem: MensagemWhatsApp) -> str:
     return str(mensagens[0]["id"])
 
 
+def mensagem_sem_opt_in(mensagem: MensagemWhatsApp) -> bool:
+    """True se a mensagem nasceu do lote explícito ignorar_opt_in
+    (marcador "sem_opt_in" gravado por criar_fila no JSON de variáveis)."""
+    try:
+        return bool(json.loads(mensagem.variaveis or "{}").get("sem_opt_in"))
+    except (ValueError, TypeError):
+        return False
+
+
 def enviar(db: Session, mensagem: MensagemWhatsApp, cfg: Settings | None = None) -> MensagemWhatsApp:
     """Processa uma mensagem da fila. Sem condições de envio real -> SIMULADA.
 
     Revalida opt-in/opt-out/telefone na hora. Não faz commit.
+    Opt-out (whatsapp_opt_out_em) bloqueia SEMPRE, inclusive mensagens
+    do lote sem opt-in. Sem opt-in, só passa a mensagem que carrega o
+    marcador do lote explícito (mensagem_sem_opt_in) — é o que impede
+    processar_fila de re-bloquear esse lote.
     """
     cfg = cfg or settings()
     cliente = db.get(Cliente, mensagem.cliente_id)
-    if cliente is None or not cliente.whatsapp_opt_in or cliente.whatsapp_opt_out_em is not None:
+    if cliente is None or cliente.whatsapp_opt_out_em is not None:
         mensagem.status = "FALHA"
-        mensagem.erro = "Cliente sem opt-in ou com opt-out registrado"
+        mensagem.erro = "Cliente inexistente ou com opt-out registrado"
+        db.flush()
+        return mensagem
+    if not cliente.whatsapp_opt_in and not mensagem_sem_opt_in(mensagem):
+        mensagem.status = "FALHA"
+        mensagem.erro = "Cliente sem opt-in"
         db.flush()
         return mensagem
     telefone = normalizar_telefone_br(mensagem.telefone_destino) or escolher_telefone(cliente)[0]

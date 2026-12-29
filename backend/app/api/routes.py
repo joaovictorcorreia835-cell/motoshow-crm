@@ -382,7 +382,8 @@ def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Ses
     """
     _validar_janela(payload.dias_min, payload.dias_max)
     contatos = sorted({(c.cliente_id, c.motocicleta_id or 0) for c in payload.contatos})
-    selecao = json.dumps([payload.dias_min, payload.dias_max, contatos])
+    selecao = json.dumps([payload.dias_min, payload.dias_max, contatos,
+                          bool(payload.ignorar_opt_in)])
     chave = str(payload.idempotencia)
     lote = LoteDisparoWhatsApp(idempotencia=chave, selecao=selecao, resultado="{}")
     db.add(lote)
@@ -401,11 +402,16 @@ def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Ses
     itens = whatsapp_service.listar_elegiveis(
         db, dias_min=payload.dias_min, dias_max=payload.dias_max,
         cliente_ids=sorted({c for c, _ in contatos}), limite=len(contatos), selecao=pares,
+        ignorar_opt_in=bool(payload.ignorar_opt_in),
     )
-    criadas, duplicadas = whatsapp_service.criar_fila(db, itens)
+    criadas, duplicadas = whatsapp_service.criar_fila(
+        db, itens, permitir_sem_opt_in=bool(payload.ignorar_opt_in))
     cfg = settings()
     for mensagem in criadas:
         whatsapp_service.enviar(db, mensagem, cfg=cfg)
+    # Mensagens do lote incluídas sem opt-in (marcador na própria mensagem);
+    # o whatsapp_opt_in dos clientes NÃO é alterado por este caminho.
+    sem_opt_in = sum(1 for m in criadas if whatsapp_service.mensagem_sem_opt_in(m))
     resultado = {
         "modo_simulacao": not whatsapp_service.pode_enviar_real(cfg),
         "selecionadas": len(pares),
@@ -413,11 +419,21 @@ def whatsapp_disparar_selecionados(payload: WhatsAppDisparoSelecionados, db: Ses
         "enviadas": sum(m.status == "ENVIADA" for m in criadas),
         "falhas": sum(m.status == "FALHA" for m in criadas),
         "ignoradas_duplicados": duplicadas, "inelegiveis": len(pares) - len(itens),
+        "sem_opt_in": sem_opt_in,
     }
     lote.resultado = json.dumps(resultado)
     db.add(LogAuditoria(acao="WHATSAPP_DISPARO_SELECIONADOS",
                         entidade="mensagens_whatsapp", entidade_id=chave,
                         detalhe=lote.resultado))
+    if payload.ignorar_opt_in:
+        db.add(LogAuditoria(
+            acao="WHATSAPP_DISPARO_SEM_OPT_IN", entidade="mensagens_whatsapp",
+            entidade_id=chave,
+            detalhe=json.dumps({
+                "sem_opt_in": sem_opt_in, "criadas": len(criadas),
+                "selecionadas": len(pares),
+                "cliente_ids": sorted({c for c, _ in contatos}),
+            })))
     db.commit()
     return resultado
 

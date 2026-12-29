@@ -48,7 +48,7 @@ def test_disparo_preserva_fila_alheia_revalida_e_evita_repeticao(monkeypatch):
         replay = post(client, "/whatsapp/disparos/selecionados", **body)
         assert primeiro == replay == {
             "modo_simulacao": False, "selecionadas": 2, "simuladas": 0, "enviadas": 1,
-            "falhas": 0, "ignoradas_duplicados": 0, "inelegiveis": 1,
+            "falhas": 0, "ignoradas_duplicados": 0, "inelegiveis": 1, "sem_opt_in": 0,
         }
         fila = client.get("/api/v1/whatsapp/fila").json()["itens"]
         assert {(m["motocicleta_id"], m["status"]) for m in fila} == {

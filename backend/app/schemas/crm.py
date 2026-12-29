@@ -146,3 +146,11 @@ class WhatsAppDisparoSelecionados(BaseModel):
     contatos: list[WhatsAppContatoSelecionado] = Field(min_length=1, max_length=100)
     dias_min: int = Field(default=150, ge=0, le=3650)
     dias_max: int = Field(default=400, ge=1, le=3650)
+    # False (padrão): comportamento normal, opt-in obrigatório.
+    # True: lote explícito e auditável que ignora SOMENTE a exigência de
+    # opt-in (decisão do dono da loja para a base própria). Telefone válido,
+    # janela de dias, duplicidade e — principalmente — opt-out continuam
+    # bloqueando. NÃO marca opt-in em ninguém; as mensagens do lote levam o
+    # marcador "sem_opt_in" nas variáveis e o lote gera LogAuditoria
+    # WHATSAPP_DISPARO_SEM_OPT_IN.
+    ignorar_opt_in: bool = False
