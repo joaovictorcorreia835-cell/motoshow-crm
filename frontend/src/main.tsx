@@ -71,20 +71,17 @@ function Tabela({ colunas, linhas }: { colunas: string[]; linhas: React.ReactNod
 }
 
 /* ------------------------------------------------------------------ */
-/* Campanhas / Lembretes de revisão via WhatsApp (somente simulação)  */
+/* Campanhas / Lembretes de revisão via WhatsApp                       */
 /* ------------------------------------------------------------------ */
 
-const VARIAVEIS_TEMPLATE = ['{nome}', '{modelo}', '{ultima_revisao}', '{km}', '{proxima_revisao}'] as const;
+const VARIAVEIS_TEMPLATE = ['{nome}', '{modelo}'] as const;
 
 const TEMPLATE_PADRAO =
-  'Olá, {nome}! Aqui é da MOTOSHOW Parauapebas. Sua {modelo} fez a última revisão em {ultima_revisao} ({km} km) e já está na hora de agendar a próxima revisão ({proxima_revisao}). Quer que eu reserve um horário para você?';
+  'Olá, {nome}. Este é um lembrete da MOTOSHOW Yamaha: a revisão da sua {modelo} está próxima do prazo previsto no plano de manutenção.\nManter as revisões em dia preserva a garantia do motor da sua moto.\nVocê pode agendar a revisão pelo aplicativo BLU CLUB YAMAHA:\n1️⃣ Abra o aplicativo e cadastre sua moto na aba Minha Garagem\n2️⃣ Escolha a data e confirme o agendamento\nSe preferir, fale com nossa equipe pelo WhatsApp:\n📱 Vitória: (94) 98159-0001\n📱 Yasmin: (94) 98103-0022\n🏍️ MOTOSHOW YAMAHA';
 
 const EXEMPLO_TEMPLATE: Record<string, string> = {
   nome: 'Maria',
-  modelo: 'CG 160 Titan',
-  ultima_revisao: '12/08/2026',
-  km: '18.420',
-  proxima_revisao: 'agora',
+  modelo: 'Factor 150',
 };
 
 /** Aceita resposta como lista direta ou objeto com a lista numa das chaves conhecidas. */
@@ -103,6 +100,24 @@ function campo(item: any, chaves: string[]) {
     if (valor !== undefined && valor !== null && valor !== '') return valor;
   }
   return undefined;
+}
+
+/**
+ * Deriva o modo de disparo dos campos REAIS de GET /whatsapp/status
+ * (a API não devolve "modo"/"bloqueado": só pode_enviar_real, modo_simulacao
+ * e motivos_bloqueio). Sem status (carregando/falha), presume BLOQUEADO.
+ */
+function derivarModoWa(status: any): 'ENVIO REAL' | 'SIMULAÇÃO' | 'BLOQUEADO' {
+  if (status?.pode_enviar_real === true) return 'ENVIO REAL';
+  if (status?.modo_simulacao === true) return 'SIMULAÇÃO';
+  return 'BLOQUEADO';
+}
+
+/** Motivos de bloqueio do status, já unidos para exibição ('' quando não há). */
+function motivosBloqueioWa(status: any): string {
+  const motivos = status?.motivos_bloqueio;
+  if (!Array.isArray(motivos)) return '';
+  return motivos.map((motivo) => String(motivo)).filter(Boolean).join(' · ');
 }
 
 function dataCurta(valor: unknown) {
@@ -160,15 +175,11 @@ function idElegivel(item: any, indice: number) {
 
 /** Substitui as variáveis do template pelos dados do cliente (preview local). */
 function aplicarTemplate(template: string, item: any) {
-  const km = campo(item, ['km', 'km_atual', 'quilometragem']);
   const valores: Record<string, string> = {
     nome: String(campo(item, ['cliente_nome', 'nome', 'cliente']) ?? 'cliente').split(' ')[0],
     modelo: String(campo(item, ['modelo', 'motocicleta_modelo', 'moto_modelo', 'veiculo']) ?? 'motocicleta'),
-    ultima_revisao: dataCurta(ultimaRevisao(item)),
-    km: km === undefined ? '—' : Number(km).toLocaleString('pt-BR'),
-    proxima_revisao: String(campo(item, ['proxima_revisao', 'proxima_data']) ?? 'agora'),
   };
-  return template.replace(/\{(nome|modelo|ultima_revisao|km|proxima_revisao)\}/g, (_trecho, chave) => valores[chave] ?? '');
+  return template.replace(/\{(nome|modelo)\}/g, (_trecho, chave) => valores[chave] ?? '');
 }
 
 function BadgeStatus({ status }: { status: unknown }) {
@@ -179,7 +190,14 @@ function BadgeStatus({ status }: { status: unknown }) {
   return <span className={`badge badge-${classe}`}>{rotulo}</span>;
 }
 
-function BalaoWhatsApp({ nome, telefone, mensagem }: { nome: string; telefone?: string; mensagem: string }) {
+function BalaoWhatsApp({ nome, telefone, mensagem, selo }: {
+  nome: string;
+  telefone?: string;
+  mensagem: string;
+  /** Selo do canto do balão. Sem selo explícito, mostra "PRÉVIA" (nada foi enviado). */
+  selo?: { texto: string; classe: string };
+}) {
+  const seloFinal = selo ?? { texto: 'PRÉVIA', classe: 'badge-agendada' };
   return (
     <div className="wa-chat">
       <div className="wa-contato">
@@ -188,7 +206,7 @@ function BalaoWhatsApp({ nome, telefone, mensagem }: { nome: string; telefone?: 
           <b>{nome}</b>
           {telefone && <small>{telefone}</small>}
         </span>
-        <span className="badge badge-simulada">SIMULAÇÃO</span>
+        <span className={`badge ${seloFinal.classe}`}>{seloFinal.texto}</span>
       </div>
       <div className="wa-balao">
         <p>{mensagem}</p>
@@ -223,10 +241,12 @@ function PaginaCampanhas() {
   const templateRef = useRef<HTMLTextAreaElement>(null);
   const lote = useRef<{ selecao: string; chave: string } | null>(null);
   const disparando = useRef(false);
+  /** true quando o usuário já mexeu nos dias: o status não sobrescreve a edição. */
+  const diasEditados = useRef(false);
 
-  const modo = String(campo(statusWa, ['modo', 'mode', 'status']) ?? 'simulação').toUpperCase();
-  const envioRealLiberado =
-    statusWa?.envio_real_habilitado === true || statusWa?.disparos_reais === true || statusWa?.bloqueado === false;
+  const modo = derivarModoWa(statusWa);
+  const envioRealLiberado = statusWa?.pode_enviar_real === true;
+  const motivosBloqueio = motivosBloqueioWa(statusWa);
   const credenciais = campo(statusWa, ['credenciais_configuradas', 'credenciais', 'configurado']);
   const totalSimuladas = fila.filter((item) => String(item?.status ?? '').toUpperCase() === 'SIMULADA').length;
   const totalPendentes = fila.filter((item) =>
@@ -241,8 +261,17 @@ function PaginaCampanhas() {
 
   async function carregarStatus() {
     try {
-      setStatusWa(await buscar('/whatsapp/status'));
+      const dados = await buscar('/whatsapp/status');
+      setStatusWa(dados);
       setStatusIndisponivel(false);
+      // Janela padrão do servidor (lembrete_dias_min/max), sem sobrescrever
+      // valores que o usuário já tenha editado nos campos.
+      if (!diasEditados.current) {
+        const min = campo(dados, ['lembrete_dias_min']);
+        const max = campo(dados, ['lembrete_dias_max']);
+        if (min !== undefined) setDiasMin(String(min));
+        if (max !== undefined) setDiasMax(String(max));
+      }
     } catch (e) {
       setStatusWa(null);
       setStatusIndisponivel(true);
@@ -431,8 +460,12 @@ function PaginaCampanhas() {
       const dados = await enviar('/whatsapp/lembretes', payloadLembrete());
       const criados = campo(dados, ['criados', 'total', 'quantidade', 'inseridos']);
       const quantidade = criados !== undefined ? Number(criados) : selecionados.length;
+      // A resposta informa o modo vigente no servidor; usa ele, com o status da página de reserva.
+      const emSimulacao = typeof dados?.modo_simulacao === 'boolean' ? dados.modo_simulacao : !envioRealLiberado;
       setSucessoWa(
-        `${quantidade} lembrete(s) salvo(s) na fila em modo simulação. Nenhum disparo real foi feito — o envio depende de credenciais do WhatsApp e aprovação.`,
+        emSimulacao
+          ? `${quantidade} lembrete(s) salvo(s) na fila em modo simulação. Nenhum disparo real foi feito — neste modo, processar a fila só simula os envios.`
+          : `${quantidade} lembrete(s) salvo(s) na fila. Nada foi enviado ainda: o envio real acontece ao processar a fila.`,
       );
       await carregarFila();
       await carregarCampanhasSalvas();
@@ -459,7 +492,11 @@ function PaginaCampanhas() {
     if (!contatos.length || contatos.some((item) => !Number.isInteger(item.cliente_id) || item.cliente_id < 1)) {
       return setErroWa('Selecione ao menos um contato elegível para o disparo.');
     }
-    if (!window.confirm(`Simular o disparo dos ${contatos.length} item(ns) selecionado(s) com o modelo padrão? Nenhuma mensagem real será enviada.`)) return;
+    if (!window.confirm(
+      envioRealLiberado
+        ? `ATENÇÃO — ENVIO REAL: as mensagens serão ENVIADAS DE VERDADE pelo WhatsApp para os ${contatos.length} cliente(s) selecionado(s). Confirma o envio?`
+        : `Simular o disparo dos ${contatos.length} item(ns) selecionado(s) com o modelo padrão? Nenhuma mensagem real será enviada.`,
+    )) return;
     const payload = { contatos, dias_min: Number(diasMin), dias_max: Number(diasMax) };
     const selecao = JSON.stringify(payload);
     disparando.current = true;
@@ -469,11 +506,29 @@ function PaginaCampanhas() {
         lote.current = { selecao, chave: crypto.randomUUID() };
       }
       const dados = await enviar('/whatsapp/disparos/selecionados', { ...payload, idempotencia: lote.current.chave });
-      setSucessoWa(`Resultado do lote: ${dados.simuladas} simulado(s), ${dados.inelegiveis} inelegível(is), ${dados.ignoradas_duplicados} duplicado(s) e ${dados.falhas} falha(s). Nenhuma mensagem real foi enviada.`);
+      // Reflete o resultado real do lote devolvido pela API (contagens e modo).
+      const foiReal = dados?.modo_simulacao === false;
+      const partes: string[] = [];
+      if (foiReal || Number(dados?.enviadas) > 0) partes.push(`${dados?.enviadas ?? 0} enviada(s) de verdade`);
+      if (!foiReal || Number(dados?.simuladas) > 0) partes.push(`${dados?.simuladas ?? 0} simulada(s)`);
+      partes.push(
+        `${dados?.inelegiveis ?? 0} inelegível(is)`,
+        `${dados?.ignoradas_duplicados ?? 0} duplicado(s)`,
+        `${dados?.falhas ?? 0} falha(s)`,
+      );
+      setSucessoWa(
+        `Resultado do lote: ${partes.join(', ')}.${foiReal ? ' As mensagens foram enviadas de verdade aos clientes.' : ' Nenhuma mensagem real foi enviada.'}`,
+      );
       setSelecionados([]);
       await carregarFila();
     } catch (e) {
-      setErroWa(e instanceof Error ? e.message : 'Não foi possível concluir a simulação. Tente novamente com a mesma seleção.');
+      setErroWa(
+        e instanceof Error
+          ? e.message
+          : envioRealLiberado
+            ? 'Não foi possível concluir o disparo. Tente novamente com a mesma seleção.'
+            : 'Não foi possível concluir a simulação. Tente novamente com a mesma seleção.',
+      );
     } finally {
       disparando.current = false;
       setAcaoEmCurso('');
@@ -485,11 +540,14 @@ function PaginaCampanhas() {
     setAcaoEmCurso('processar');
     try {
       const dados = await enviar('/whatsapp/fila/processar', {});
-      const processados = campo(dados, ['processados', 'simulados', 'total', 'quantidade']);
+      // Reflete o resumo real devolvido pela API (processadas/enviadas/simuladas/falhas/modo).
+      const foiReal = typeof dados?.modo_simulacao === 'boolean' ? dados.modo_simulacao === false : envioRealLiberado;
+      const processadas = campo(dados, ['processadas', 'processados', 'total', 'quantidade']);
+      const total = processadas !== undefined ? Number(processadas) : 0;
       setSucessoWa(
-        processados !== undefined
-          ? `Fila processada em simulação: ${Number(processados)} lembrete(s). Nenhuma mensagem real foi enviada.`
-          : 'Fila processada em simulação. Nenhuma mensagem real foi enviada.',
+        foiReal
+          ? `Fila processada com ENVIO REAL: ${total} lembrete(s) processado(s) — ${Number(dados?.enviadas ?? 0)} enviado(s) de verdade, ${Number(dados?.falhas ?? 0)} falha(s).`
+          : `Fila processada em simulação: ${total} lembrete(s) processado(s) — ${Number(dados?.simuladas ?? 0)} simulado(s), ${Number(dados?.falhas ?? 0)} falha(s). Nenhuma mensagem real foi enviada.`,
       );
       await carregarFila();
       await carregarStatus();
@@ -511,9 +569,29 @@ function PaginaCampanhas() {
   return (
     <>
       <p className="notice-warn" role="note">
-        <b>Central de lembretes de revisão — modo simulação.</b> Nenhum disparo real é feito sem credenciais do
-        WhatsApp configuradas e aprovação. Só entram no público clientes com <b>opt-in</b> (autorização para receber
-        mensagens) e telefone válido.
+        {envioRealLiberado ? (
+          <>
+            <b>Central de lembretes de revisão — ENVIO REAL ativo.</b> As mensagens são enviadas de verdade pelo
+            WhatsApp. Só entram no público clientes com <b>opt-in</b> (autorização para receber mensagens) e
+            telefone válido.
+          </>
+        ) : modo === 'SIMULAÇÃO' ? (
+          <>
+            <b>Central de lembretes de revisão — modo simulação.</b> Nenhum disparo real é feito neste modo: os
+            envios são apenas simulados. Só entram no público clientes com <b>opt-in</b> (autorização para receber
+            mensagens) e telefone válido.
+          </>
+        ) : (
+          <>
+            <b>Central de lembretes de revisão — disparos bloqueados.</b>{' '}
+            {statusIndisponivel
+              ? 'Não foi possível consultar o status do WhatsApp agora; por segurança, os disparos reais são tratados como bloqueados. '
+              : motivosBloqueio
+                ? `Motivos do bloqueio: ${motivosBloqueio}. `
+                : 'O envio real não está liberado no servidor. '}
+            Só entram no público clientes com <b>opt-in</b> (autorização para receber mensagens) e telefone válido.
+          </>
+        )}
       </p>
       {erroWa && <p className="error" role="alert">{erroWa}</p>}
       {avisoWa && <p className="notice-warn" role="status">{avisoWa}</p>}
@@ -522,18 +600,28 @@ function PaginaCampanhas() {
       <div className="cards">
         <article>
           <small>Modo do WhatsApp</small>
-          <b className="card-valor-texto">{statusIndisponivel ? 'SIMULAÇÃO*' : modo}</b>
+          <b className="card-valor-texto">{statusIndisponivel ? 'INDISPONÍVEL*' : statusWa ? modo : 'VERIFICANDO…'}</b>
           <span className="card-detalhe">
             {statusIndisponivel
-              ? '*Status indisponível neste deploy; simulação presumida por segurança.'
-              : texto(campo(statusWa, ['provedor', 'provider', 'mensagem']))}
+              ? '*Status indisponível neste momento; por segurança, os disparos reais são tratados como bloqueados.'
+              : envioRealLiberado
+                ? 'Envio real habilitado no servidor: as mensagens saem de verdade pelo WhatsApp.'
+                : modo === 'SIMULAÇÃO'
+                  ? 'Servidor em modo simulação: nenhum envio real é feito.'
+                  : motivosBloqueio
+                    ? `Bloqueado: ${motivosBloqueio}`
+                    : 'Envio real não liberado no servidor.'}
           </span>
         </article>
         <article>
           <small>Disparos reais</small>
           <b className="card-valor-texto">{envioRealLiberado ? 'Liberados' : 'Bloqueados'}</b>
           <span className="card-detalhe">
-            {envioRealLiberado ? 'Envio real habilitado no servidor.' : 'Nada sai daqui sem credenciais e aprovação.'}
+            {envioRealLiberado
+              ? 'Envio real habilitado no servidor.'
+              : modo === 'SIMULAÇÃO'
+                ? 'Servidor em modo simulação — nenhum envio real é feito.'
+                : 'Nada sai daqui sem credenciais e aprovação.'}
           </span>
         </article>
         <article>
@@ -560,20 +648,20 @@ function PaginaCampanhas() {
         <div className="wa-grid">
           <div className="wa-form">
             <label>Nome da campanha
-              <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Lembrete de revisão — 90 dias" />
+              <input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Lembrete de revisão — 150 dias" />
             </label>
             <div className="wa-dias">
               <label>Dias mínimos desde a última passagem
-                <input type="number" min="0" value={diasMin} onChange={(e) => setDiasMin(e.target.value)} />
+                <input type="number" min="0" value={diasMin} onChange={(e) => { diasEditados.current = true; setDiasMin(e.target.value); }} />
               </label>
               <label>Dias máximos desde a última passagem
-                <input type="number" min="0" value={diasMax} onChange={(e) => setDiasMax(e.target.value)} />
+                <input type="number" min="0" value={diasMax} onChange={(e) => { diasEditados.current = true; setDiasMax(e.target.value); }} />
               </label>
             </div>
             <label>Mensagem (template)
               <textarea
                 ref={templateRef}
-                rows={5}
+                rows={12}
                 value={template}
                 onChange={(e) => setTemplate(e.target.value)}
                 placeholder="Escreva a mensagem usando as variáveis abaixo"
@@ -595,7 +683,7 @@ function PaginaCampanhas() {
                 {acaoEmCurso === 'preview' ? 'Gerando…' : 'Gerar previews'}
               </button>
               <button className="secondary" type="button" disabled={!!acaoEmCurso || !selecionados.length} onClick={salvarNaFila}>
-                {acaoEmCurso === 'salvar' ? 'Salvando…' : 'Salvar na fila (simulação)'}
+                {acaoEmCurso === 'salvar' ? 'Salvando…' : 'Salvar na fila'}
               </button>
             </div>
           </div>
@@ -607,10 +695,14 @@ function PaginaCampanhas() {
               mensagem={aplicarTemplate(template || TEMPLATE_PADRAO, {
                 nome: EXEMPLO_TEMPLATE.nome,
                 modelo: EXEMPLO_TEMPLATE.modelo,
-                ultima_revisao: '2026-08-12',
-                km: 18420,
-                proxima_revisao: EXEMPLO_TEMPLATE.proxima_revisao,
               })}
+              selo={
+                envioRealLiberado
+                  ? { texto: 'ENVIO REAL', classe: 'badge-enviada' }
+                  : modo === 'SIMULAÇÃO'
+                    ? { texto: 'SIMULAÇÃO', classe: 'badge-simulada' }
+                    : { texto: 'PRÉVIA', classe: 'badge-rascunho' }
+              }
             />
           </div>
         </div>
@@ -620,7 +712,11 @@ function PaginaCampanhas() {
         <h2>Público elegível{buscouElegiveis ? ` (${selecionados.length} de ${elegiveis.length} selecionado(s))` : ''}</h2>
         {elegiveis.length > 0 && (
           <button className="primary" type="button" disabled={!!acaoEmCurso || !selecionados.length} onClick={dispararSelecionados}>
-            {acaoEmCurso === 'disparar' ? 'Simulando…' : `Disparar selecionados (${selecionados.length}) · Simulação`}
+            {acaoEmCurso === 'disparar'
+              ? envioRealLiberado ? 'Enviando…' : 'Simulando…'
+              : envioRealLiberado
+                ? `Disparar selecionados (${selecionados.length}) · Envio real`
+                : `Disparar selecionados (${selecionados.length}) · Simulação`}
           </button>
         )}
         {!buscouElegiveis && (
@@ -688,7 +784,7 @@ function PaginaCampanhas() {
       {previews.length > 0 && (
         <div className="panel">
           <h2>Previews das mensagens ({previews.length})</h2>
-          <p className="notice">Assim a mensagem chegaria para cada cliente. É só uma simulação — nada foi enviado.</p>
+          <p className="notice">Assim a mensagem chegaria para cada cliente. Isto é só uma prévia — nada foi enviado ainda.</p>
           <div className="wa-previews">
             {previews.map((preview, indice) => (
               <BalaoWhatsApp key={indice} nome={preview.nome} telefone={preview.telefone} mensagem={preview.mensagem} />
@@ -705,7 +801,7 @@ function PaginaCampanhas() {
               Atualizar fila
             </button>
             <button className="primary" type="button" disabled={!!acaoEmCurso || !fila.length} onClick={processarFila}>
-              {acaoEmCurso === 'processar' ? 'Processando…' : 'Processar fila (simulação)'}
+              {acaoEmCurso === 'processar' ? 'Processando…' : envioRealLiberado ? 'Processar fila (envio real)' : 'Processar fila (simulação)'}
             </button>
           </div>
         </div>
@@ -893,6 +989,15 @@ function App() {
   const [formMoto, setFormMoto] = useState({ cliente_id: '', modelo: '', placa: '', chassi: '' });
   const [formPassagem, setFormPassagem] = useState({ cliente_id: '', faturamento: '' });
   const [formAgenda, setFormAgenda] = useState({ cliente_id: '', data_hora: '', tipo_servico: '' });
+  /** Status do WhatsApp só para o selo do cabeçalho (mesma derivação da PaginaCampanhas). */
+  const [statusWaApp, setStatusWaApp] = useState<any>(null);
+  const [statusWaAppFalhou, setStatusWaAppFalhou] = useState(false);
+
+  useEffect(() => {
+    buscar('/whatsapp/status')
+      .then((dados) => { setStatusWaApp(dados); setStatusWaAppFalhou(false); })
+      .catch(() => { setStatusWaApp(null); setStatusWaAppFalhou(true); });
+  }, []);
 
   async function carregarClientes(termo = busca) {
     const dados = await buscar('/clientes' + (termo.trim() ? `?q=${encodeURIComponent(termo.trim())}` : ''));
@@ -966,7 +1071,15 @@ function App() {
       <section>
         <header>
           <div><small>CRM DE CHAMAMENTO</small><h1>{pagina === 'Dashboard' ? 'Dashboard gerencial' : pagina === 'Campanhas' ? 'Campanhas e lembretes WhatsApp' : pagina}</h1></div>
-          <span>Disparos reais: bloqueados</span>
+          <span>
+            {!statusWaApp && !statusWaAppFalhou
+              ? 'Disparos reais: verificando…'
+              : derivarModoWa(statusWaApp) === 'ENVIO REAL'
+                ? 'Disparos reais: liberados'
+                : derivarModoWa(statusWaApp) === 'SIMULAÇÃO'
+                  ? 'Disparos reais: bloqueados (simulação)'
+                  : 'Disparos reais: bloqueados'}
+          </span>
         </header>
         {erro && <p className="error" role="alert">{erro}</p>}
         {sucesso && <p className="success" role="status">{sucesso}</p>}
