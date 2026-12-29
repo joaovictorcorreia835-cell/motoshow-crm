@@ -106,5 +106,5 @@ def test_simulacao_explicita_e_payload_meta():
     data = whatsapp._payload_template(cfg, mensagem)
     assert data["type"] == "template" and data["template"]["language"]["code"] == "pt_BR"
     assert [v["text"] for v in data["template"]["components"][0]["parameters"]] == [
-        "Teste", "Fazer", "1REV", "1000", "2REV",
+        "Teste", "Fazer",
     ]

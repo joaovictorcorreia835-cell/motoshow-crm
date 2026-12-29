@@ -29,15 +29,20 @@ from app.models.base import Cliente, MensagemWhatsApp, Motocicleta, Passagem
 logger = logging.getLogger(__name__)
 
 STATUS_VALIDOS = {"RASCUNHO", "AGENDADA", "SIMULADA", "ENVIADA", "FALHA", "ENTREGUE", "LIDA"}
-# Ordem dos parâmetros do template aprovado na Meta ({{1}}..{{5}}).
-ORDEM_VARIAVEIS = ("nome", "modelo", "ultima_revisao", "km", "proxima_revisao")
+# Ordem dos parâmetros do template aprovado na Meta ({{1}}..{{2}}).
+ORDEM_VARIAVEIS = ("nome", "modelo")
 
 TEMPLATE_LEMBRETE_TEXTO = (
-    "Olá, {nome}! Aqui é da MOTOSHOW Parauapebas. "
-    "Sua {modelo} fez a {ultima_revisao} revisão com {km} km e já está na hora "
-    "de agendar a {frase_proxima} para manter a garantia e a segurança em dia. "
-    "Quer que a gente reserve um horário para você? Responda esta mensagem. "
-    "Se não quiser mais receber lembretes, responda SAIR."
+    "Olá, {nome}. Este é um lembrete da MOTOSHOW Yamaha: a revisão da sua "
+    "{modelo} está próxima do prazo previsto no plano de manutenção.\n"
+    "Manter as revisões em dia preserva a garantia do motor da sua moto.\n"
+    "Você pode agendar a revisão pelo aplicativo BLU CLUB YAMAHA:\n"
+    "1️⃣ Abra o aplicativo e cadastre sua moto na aba Minha Garagem\n"
+    "2️⃣ Escolha a data e confirme o agendamento\n"
+    "Se preferir, fale com nossa equipe pelo WhatsApp:\n"
+    "📱 Vitória: (94) 98159-0001\n"
+    "📱 Yasmin: (94) 98103-0022\n"
+    "🏍️ MOTOSHOW YAMAHA"
 )
 
 
@@ -126,8 +131,6 @@ def montar_variaveis(cliente: Cliente, moto: Motocicleta | None, passagem: Passa
 def renderizar_lembrete(variaveis: dict[str, str]) -> str:
     """Preview em texto do template de lembrete de revisão."""
     valores = {chave: str(variaveis.get(chave) or "-") for chave in ORDEM_VARIAVEIS}
-    proxima = valores["proxima_revisao"]
-    valores["frase_proxima"] = proxima if "revis" in proxima.lower() else f"{proxima} revisão"
     return TEMPLATE_LEMBRETE_TEXTO.format(**valores)
 
 
