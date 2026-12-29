@@ -111,6 +111,20 @@ function dataCurta(valor: unknown) {
   return Number.isNaN(data.getTime()) ? String(valor) : data.toLocaleDateString('pt-BR');
 }
 
+/** Taxa 0..1 (ou null quando não há base) -> '12,3%' / '—'. */
+function percentual(valor: unknown) {
+  if (valor === null || valor === undefined || valor === '') return '—';
+  const numero = Number(valor);
+  if (!Number.isFinite(numero)) return '—';
+  return `${(numero * 100).toFixed(1).replace('.', ',')}%`;
+}
+
+/** '2026-12' -> '12/2026'. */
+function mesRotulo(valor: unknown) {
+  const partes = String(valor ?? '').split('-');
+  return partes.length === 2 ? `${partes[1]}/${partes[0]}` : texto(valor);
+}
+
 function nomeCliente(item: any) {
   return texto(campo(item, ['cliente_nome', 'nome', 'cliente']));
 }
@@ -198,6 +212,8 @@ function PaginaCampanhas() {
   const [fila, setFila] = useState<any[]>([]);
   const [filaIndisponivel, setFilaIndisponivel] = useState(false);
   const [campanhasSalvas, setCampanhasSalvas] = useState<any[]>([]);
+  const [metricas, setMetricas] = useState<any>(null);
+  const [metricasIndisponivel, setMetricasIndisponivel] = useState(false);
   const [acaoEmCurso, setAcaoEmCurso] = useState('');
   const [erroWa, setErroWa] = useState('');
   const [avisoWa, setAvisoWa] = useState('');
@@ -256,10 +272,24 @@ function PaginaCampanhas() {
     }
   }
 
+  async function carregarMetricas() {
+    try {
+      setMetricas(await buscar('/whatsapp/metricas'));
+      setMetricasIndisponivel(false);
+    } catch (e) {
+      setMetricas(null);
+      setMetricasIndisponivel(true);
+      if (!endpointIndisponivel(e)) {
+        setAvisoWa('Não foi possível carregar os resultados do chamamento agora. Tente atualizar a página em instantes.');
+      }
+    }
+  }
+
   useEffect(() => {
     carregarStatus();
     carregarFila();
     carregarCampanhasSalvas();
+    carregarMetricas();
   }, []);
 
   function inserirVariavel(variavel: string) {
@@ -446,6 +476,7 @@ function PaginaCampanhas() {
       );
       await carregarFila();
       await carregarStatus();
+      await carregarMetricas();
     } catch (e) {
       if (endpointIndisponivel(e)) {
         setAvisoWa('O processamento da fila ainda não está disponível neste deploy (endpoint /whatsapp/fila/processar pendente). Nada foi enviado.');
@@ -687,6 +718,88 @@ function PaginaCampanhas() {
               </tbody>
             </table>
           </div>
+        )}
+      </div>
+
+      <div className="panel">
+        <div className="wa-fila-cabecalho">
+          <h2>Resultados do chamamento</h2>
+          <div className="wa-acoes">
+            <button className="secondary" type="button" disabled={!!acaoEmCurso} onClick={() => { limparMensagens(); carregarMetricas(); }}>
+              Atualizar resultados
+            </button>
+          </div>
+        </div>
+        {metricasIndisponivel && !metricas && (
+          <p className="empty">Os resultados ainda não estão disponíveis neste deploy (endpoint /whatsapp/metricas pendente). Assim que o backend for atualizado, o retorno do chamamento aparece aqui.</p>
+        )}
+        {!metricas && !metricasIndisponivel && <p className="empty">Carregando resultados…</p>}
+        {metricas && (
+          <>
+            <p className="notice">
+              Retorno = cliente com nova passagem na oficina em até {Number(metricas.janela_dias ?? 60)} dias após o
+              envio do lembrete. Mensagens simuladas não contam como enviadas.
+            </p>
+            <div className="cards">
+              <article>
+                <small>Elegíveis agora</small>
+                <b>{metricas.funil?.elegiveis ?? 0}</b>
+                <span className="card-detalhe">Na janela de chamamento, com opt-in e telefone válido.</span>
+              </article>
+              <article>
+                <small>Mensagens na fila</small>
+                <b>{metricas.funil?.enfileiradas ?? 0}</b>
+                <span className="card-detalhe">Total de lembretes já criados na fila.</span>
+              </article>
+              <article>
+                <small>Enviadas</small>
+                <b>{metricas.funil?.enviadas ?? 0}</b>
+                <span className="card-detalhe">Envios reais confirmados (simulação não conta).</span>
+              </article>
+              <article>
+                <small>Entregues</small>
+                <b>{metricas.funil?.entregues ?? 0}</b>
+                <span className="card-detalhe">Com confirmação de entrega ou leitura da Meta.</span>
+              </article>
+              <article>
+                <small>Retornaram</small>
+                <b>{metricas.funil?.retornaram ?? 0}</b>
+                <span className="card-detalhe">Com nova passagem dentro da janela após o envio.</span>
+              </article>
+              <article>
+                <small>Taxa de retorno</small>
+                <b className="card-valor-texto">{percentual(metricas.funil?.taxa_retorno)}</b>
+                <span className="card-detalhe">Retornaram ÷ enviadas.</span>
+              </article>
+            </div>
+            <Tabela
+              colunas={['Grupo', 'Clientes', 'Retornaram', 'Taxa de retorno']}
+              linhas={[
+                ['Com lembrete', metricas.comparativo?.com_lembrete?.n ?? 0, metricas.comparativo?.com_lembrete?.retornaram ?? 0, percentual(metricas.comparativo?.com_lembrete?.taxa)],
+                ['Sem lembrete', metricas.comparativo?.sem_lembrete?.n ?? 0, metricas.comparativo?.sem_lembrete?.retornaram ?? 0, percentual(metricas.comparativo?.sem_lembrete?.taxa)],
+              ]}
+            />
+          </>
+        )}
+      </div>
+
+      <div className="panel">
+        <h2>Retorno mês a mês (linha de base)</h2>
+        <p className="notice">
+          Quem estava na janela de chamamento ({Number(campo(statusWa, ['lembrete_dias_min']) ?? 150)}–
+          {Number(campo(statusWa, ['lembrete_dias_max']) ?? 400)} dias sem retornar) no início de cada mês e
+          voltou naquele mês — mesmo sem nenhum disparo. É a comparação para saber se o chamamento está
+          aumentando o retorno às oficinas.
+        </p>
+        {metricas ? (
+          <Tabela
+            colunas={['Mês', 'Elegíveis', 'Retornaram', 'Taxa de retorno']}
+            linhas={(Array.isArray(metricas.serie_mensal) ? metricas.serie_mensal : []).map((item: any) => [
+              mesRotulo(item.mes), item.elegiveis ?? 0, item.retornaram ?? 0, percentual(item.taxa),
+            ])}
+          />
+        ) : (
+          <p className="empty">Série mensal indisponível até o endpoint de métricas responder.</p>
         )}
       </div>
 

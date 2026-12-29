@@ -18,6 +18,7 @@ from app.models.base import Agendamento, Campanha, Cliente, LogAuditoria, Mensag
 from app.schemas.crm import AgendamentoCriar, CampanhaCriar, ClienteCriar, ImportacaoLote, Login, MotocicletaCriar, PassagemCriar, UnidadeCriar, UsuarioCriar, WhatsAppLembretesCriar, WhatsAppOptInRequest, WhatsAppOptOutRequest, WhatsAppPreviewRequest, WhatsAppProcessarRequest
 from app.core.security import hash_password, verify_password
 from app.services import whatsapp as whatsapp_service
+from app.services import metricas_retorno as metricas_service
 
 logger = logging.getLogger(__name__)
 
@@ -305,6 +306,24 @@ def whatsapp_elegiveis(dias_min: int | None = None, dias_max: int | None = None,
     _validar_janela(dias_min, dias_max)
     itens = whatsapp_service.listar_elegiveis(db, dias_min=dias_min, dias_max=dias_max, limite=limite)
     return {"total": len(itens), "dias_min": dias_min, "dias_max": dias_max, "itens": itens}
+
+
+@router.get("/whatsapp/metricas")
+def whatsapp_metricas(janela_dias: int = 60, meses: int = 12,
+                      db: Session = Depends(get_db)):
+    """Métricas de retorno do chamamento: funil dos disparos, série
+    mensal histórica de retorno (linha de base, independente de disparo)
+    e comparativo com lembrete vs. sem lembrete. Somente leitura —
+    definições exatas em app/services/metricas_retorno.py."""
+    if not (1 <= janela_dias <= 365):
+        raise HTTPException(422, "janela_dias deve estar entre 1 e 365")
+    if not (1 <= meses <= 24):
+        raise HTTPException(422, "meses deve estar entre 1 e 24")
+    cfg = settings()
+    return metricas_service.resumo_metricas(
+        db, janela_dias=janela_dias, meses=meses,
+        dias_min=cfg.whatsapp_lembrete_dias_min,
+        dias_max=cfg.whatsapp_lembrete_dias_max)
 
 
 @router.post("/whatsapp/lembretes/preview")
