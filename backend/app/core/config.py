@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     whatsapp_access_token: str | None = None
     whatsapp_phone_number_id: str | None = None
     whatsapp_business_account_id: str | None = None
-    whatsapp_template_lembrete: str = "lembrete_revisao"
+    whatsapp_template_lembrete: str = "chamamentoposvenda"
     whatsapp_template_language: str = "pt_BR"
     whatsapp_verify_token: str | None = None
     # Opcional, recomendado: valida X-Hub-Signature-256 do webhook.
