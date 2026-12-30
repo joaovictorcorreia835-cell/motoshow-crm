@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     whatsapp_api_version: str = "v21.0"
     # Janela padrão de elegibilidade do lembrete de revisão (dias desde a
     # última passagem): >= dias_min e < dias_max.
-    whatsapp_lembrete_dias_min: int = 150
+    whatsapp_lembrete_dias_min: int = 30
     whatsapp_lembrete_dias_max: int = 400
 
 

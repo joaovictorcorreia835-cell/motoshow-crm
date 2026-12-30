@@ -101,7 +101,7 @@ class ImportacaoLote(BaseModel):
 # Nenhum schema carrega token/segredo; status expõe apenas booleanos.
 
 class WhatsAppPreviewRequest(BaseModel):
-    dias_min: int = Field(default=150, ge=0, le=3650)
+    dias_min: int = Field(default=30, ge=0, le=3650)
     dias_max: int = Field(default=400, ge=1, le=3650)
     limite: int = Field(default=100, ge=1, le=500)
     cliente_ids: list[int] | None = None
@@ -115,7 +115,7 @@ class WhatsAppLembretesCriar(BaseModel):
     # Sem cliente_ids: usa todos os elegíveis na janela de dias.
     # Com cliente_ids: restringe aos informados (opt-in continua exigido).
     cliente_ids: list[int] | None = None
-    dias_min: int = Field(default=150, ge=0, le=3650)
+    dias_min: int = Field(default=30, ge=0, le=3650)
     dias_max: int = Field(default=400, ge=1, le=3650)
     limite: int = Field(default=100, ge=1, le=500)
     status: str = Field(default="AGENDADA", pattern="^(RASCUNHO|AGENDADA)$")
@@ -144,7 +144,7 @@ class WhatsAppContatoSelecionado(BaseModel):
 class WhatsAppDisparoSelecionados(BaseModel):
     idempotencia: UUID
     contatos: list[WhatsAppContatoSelecionado] = Field(min_length=1, max_length=100)
-    dias_min: int = Field(default=150, ge=0, le=3650)
+    dias_min: int = Field(default=30, ge=0, le=3650)
     dias_max: int = Field(default=400, ge=1, le=3650)
     # False (padrão): comportamento normal, opt-in obrigatório.
     # True: lote explícito e auditável que ignora SOMENTE a exigência de

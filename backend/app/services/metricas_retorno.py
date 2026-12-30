@@ -18,7 +18,7 @@ Definições (não mudar sem atualizar os testes e a tela):
   janela). A contagem de `retorno_apos_envio` é POR MENSAGEM (um cliente
   com 2 envios conta 2 vezes), como pede o funil de disparos.
 - Janela de chamamento (série mensal e comparativo): última passagem há
-  >= dias_min e < dias_max dias (padrão 150/400, igual ao whatsapp.py),
+  >= dias_min e < dias_max dias (padrão 30/400, igual ao whatsapp.py),
   avaliada na data de referência de cada mês/coorte.
 - Taxa: retornaram/total arredondado a 4 casas; None quando total é 0
   (sem base para medir, diferente de 0% de retorno).
@@ -126,7 +126,7 @@ def _somar_meses(inicio: datetime, quantidade: int) -> datetime:
     return datetime(total // 12, total % 12 + 1, 1)
 
 
-def serie_mensal_retorno(db: Session, meses: int = 12, dias_min: int = 150,
+def serie_mensal_retorno(db: Session, meses: int = 12, dias_min: int = 30,
                          dias_max: int = 400, agora: datetime | None = None) -> list[dict]:
     """Linha de base histórica, independente de disparo: para cada mês,
     clientes cuja última passagem ANTES do mês estava na janela de
@@ -162,7 +162,7 @@ def serie_mensal_retorno(db: Session, meses: int = 12, dias_min: int = 150,
 
 
 # ------------------------------------------------------------ comparativo
-def comparativo(db: Session, janela_dias: int = 60, dias_min: int = 150,
+def comparativo(db: Session, janela_dias: int = 60, dias_min: int = 30,
                 dias_max: int = 400, agora: datetime | None = None) -> dict:
     """Quem recebeu lembrete vs. quem era elegível e não recebeu.
 
@@ -248,7 +248,7 @@ def comparativo(db: Session, janela_dias: int = 60, dias_min: int = 150,
 
 # ------------------------------------------------------------ resumo (rota)
 def resumo_metricas(db: Session, janela_dias: int = 60, meses: int = 12,
-                    dias_min: int = 150, dias_max: int = 400,
+                    dias_min: int = 30, dias_max: int = 400,
                     agora: datetime | None = None) -> dict:
     """Tudo que a tela "Resultados do chamamento" precisa, numa chamada.
 

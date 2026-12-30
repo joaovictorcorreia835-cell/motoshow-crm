@@ -142,7 +142,7 @@ def renderizar_lembrete(variaveis: dict[str, str]) -> str:
 # ------------------------------------------------------------- elegibilidade
 def listar_elegiveis(
     db: Session,
-    dias_min: int = 150,
+    dias_min: int = 30,
     dias_max: int = 400,
     limite: int = 100,
     cliente_ids: list[int] | None = None,
@@ -154,7 +154,7 @@ def listar_elegiveis(
     """Clientes elegíveis ao lembrete, com preview da mensagem.
 
     Regra: última passagem por cliente/moto há >= dias_min e < dias_max dias
-    (padrão 150..400), telefone BR válido (telefone2 primeiro — é o número
+    (padrão 30..400), telefone BR válido (telefone2 primeiro — é o número
     real do cliente no chamamento —; principal só se o telefone2 for
     inválido/ausente), whatsapp_opt_in=True e sem opt-out.
     Ordena do mais atrasado para o menos atrasado.
